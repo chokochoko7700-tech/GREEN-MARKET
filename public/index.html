@@ -1,45 +1,28 @@
 <!DOCTYPE html>
-<html lang="uz" data-theme="light">
+<html lang="uz">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
-  <meta http-equiv="Cache-Control" content="no-store" />
-  <meta name="theme-color" content="#ffffff" />
-  <title>Green Market</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>Green Market — Kartam</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/app.css?v=__BUILD__">
   <script src="https://telegram.org/js/telegram-web-app.js?59"></script>
-  <script src="https://cdn.jsdelivr.net/npm/iconify-icon@2.1.0/dist/iconify-icon.min.js"></script>
-  <link rel="stylesheet" href="/app.css?v=__VERSION__" />
+  <script src="/qr.js?v=__BUILD__"></script>
   <script>window.APP_VERSION = '__VERSION__';</script>
 </head>
 <body>
-  <div id="splash" class="splash">
-    <div>
-      <div class="logo"><iconify-icon icon="lucide:shopping-bag"></iconify-icon></div>
-      <div class="name">Green Market</div>
-    </div>
-  </div>
-
+  <div id="splash" class="splash"><div class="splash-logo"><svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#0E9F6E"/><path d="M15 25.5c0-6 4.6-10.5 10.4-10.5 3 0 5.4 1 7.1 2.8l-2.6 2.6c-1.2-1.2-2.7-1.8-4.5-1.8-3.6 0-6.4 2.9-6.4 6.9s2.8 6.9 6.5 6.9c2.9 0 4.8-1.5 5.3-3.9h-5.3v-3.5h9.2c.1.6.2 1.2.2 2 0 5.6-3.8 9-9.4 9C19.6 36 15 31.5 15 25.5z" fill="#fff"/></svg></div></div>
   <main id="view" class="view"></main>
-
-  <nav id="fnav" class="fnav" hidden>
-    <div class="bar">
-      <button data-tab="home"><iconify-icon icon="lucide:house"></iconify-icon><span data-i="t_home"></span></button>
-      <button data-tab="catalog"><iconify-icon icon="lucide:layout-grid"></iconify-icon><span data-i="t_catalog"></span></button>
-      <button data-tab="stores"><iconify-icon icon="lucide:map-pin"></iconify-icon><span data-i="t_stores"></span></button>
-      <button data-tab="profile"><iconify-icon icon="lucide:user-round"></iconify-icon><span data-i="t_profile"></span></button>
-    </div>
-    <button class="cartbtn press" id="cartBtn" data-tab="cart"><iconify-icon icon="lucide:shopping-bag"></iconify-icon><b id="cartBadge" class="badge" hidden></b></button>
+  <nav id="tabs" class="tabs" hidden>
+    <button data-tab="card"><svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M2.5 10h19"/></svg><span data-i18n="tCard">Karta</span></button>
+    <button data-tab="history"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg><span data-i18n="tHistory">Tarix</span></button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span data-i18n="tSettings">Sozlamalar</span></button>
   </nav>
-
-  <div id="sheetWrap" class="sheet-wrap" hidden>
-    <div class="sheet-backdrop"></div>
-    <div class="sheet"><div class="sheet-grip"></div><div id="sheetBody"></div></div>
-  </div>
+  <div id="sheet" class="sheet" hidden><div class="sheet-bg" data-close></div><div class="sheet-card"><div class="grab"></div><div id="sheetBody"></div></div></div>
   <div id="toast" class="toast"></div>
-
-  <script src="/app.js?v=__VERSION__"></script>
+  <script src="/app.js?v=__BUILD__"></script>
 </body>
 </html>

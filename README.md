@@ -1,35 +1,18 @@
-# 🛒 Green Market — Telegram Mini App
+# Green Market — keshbek kartasi
 
-Do'kon mahsulotlarini onlayn buyurtma qilish: Telegram bot + Mini App + admin panel.
+Do'konning o'z keshbek kartasi: Telegram bot + mijoz mini ilovasi + kassa paneli (noutbuk/monitor, USB skaner).
 
-## Imkoniyatlar
-- **Bot:** /start → lokatsiya → telefon raqam → do'kon ochiladi. Yangi buyurtmalar adminga tugmalar bilan keladi (Qabul / Yo'lda / Yetkazildi / Bekor), mijozga holat xabari boradi.
-- **Kilolik mahsulotlar:** kilo bo'yicha (0.5 kg, 1 kg…), summa bo'yicha (10 000 so'mlik) yoki dona bo'yicha (taxminiy narx).
-- **Coin tizimi:** har N so'm xarid = 1 coin (yetkazilgandan keyin tushadi). Coinga sovg'a mahsulotlar.
-- **Banner:** avtomatik aylanadi (tezligi admin sozlamalarida), bosilsa mahsulot yoki kategoriyaga o'tadi.
-- **Profil:** rasm, ism, telefon, xaritadan manzil, til (uz/ru), mavzu (kunduzgi/tungi/auto), yordam + FAQ.
-- **Admin panel** alohida admin botda (`/admin` sahifa, faqat ADMIN_IDS uchun): buyurtmalar, mahsulotlar, kategoriyalar, bannerlar, savollar, sozlamalar.
-- **Avtomatik yangilanish:** yangi deploy chiqsa, mijozlarda ilova o'zi yangilanadi — /start shart emas.
+## Qanday ishlaydi
+- **Mijoz boti**: `/start` → telefon → ism familiya → joylashuv → karta (16 xonali raqam, faqat raqamlar).
+- **Mini ilova**: plastik karta ko'rinishi, balans, tarix, sozlamalar (til, mavzu, maxfiylik siyosati, karta shartlari, versiya).
+  - «Kartani ko'rsatish» — doimiy QR (karta raqami) — kassada keshbek berish uchun.
+  - «Keshbekni ishlatish» — **bir martalik** QR (`55…`, 18 xona), 2 daqiqa amal qiladi, bir marta ishlatiladi.
+- **Kassa paneli**: `/kassa` — brauzerda. Kirish: ekrandagi QR'ni telefon bilan skanerlab admin botda tasdiqlash (30 kun eslab qoladi).
+  - USB skaner klaviatura rejimida ishlaydi; kodlar faqat raqam bo'lgani uchun klaviatura tili (RU/EN) xalaqit bermaydi.
+  - Karta skanerlansa — xarid summasi so'raladi va keshbek hisoblanadi; bir martalik kod skanerlansa — qancha yechish so'raladi.
+- **Qoida**: xarid ≥ 100 000 so'm bo'lsa, butun summaning 1% (Sozlamalarda o'zgartiriladi).
+- Balans o'zgarishlari Postgres funksiyalarida atomik bajariladi (`cb_earn`, `cb_spend`, `cb_adjust`): ikki marta yechish, eskirgan yoki qayta ishlatilgan kod, manfiy balans — bazaning o'zida to'siladi.
+- **Avtomatik yangilanish**: har deploy yangi versiya; ilova va kassa paneli o'zi qayta yuklanadi. Versiya Sozlamalar → Ilova haqida'da ko'rinadi.
 
-## Texnologiya
-Node.js (tashqi kutubxonasiz), Supabase (Postgres + Storage), Render, Solar ikonkalari (Iconify).
-
-## Render environment o'zgaruvchilari
-| Kalit | Qiymat |
-|---|---|
-| `BOT_TOKEN` | @BotFather tokeni |
-| `ADMIN_BOT_TOKEN` | admin bot tokeni (buyurtmalar va admin panel shu botda) |
-| `ADMIN_IDS` | admin Telegram ID (bir nechta bo'lsa vergul bilan) |
-| `SUPABASE_URL` | `https://<ref>.supabase.co` |
-| `SUPABASE_SERVICE_KEY` | Supabase **secret** kaliti (`sb_secret_...`) |
-
-Kalitlarni hech qachon kodga yoki GitHub'ga yozmang.
-
-## Baza
-`supabase/schema.sql` ni Supabase SQL Editor'da bir marta ishga tushiring.
-
-## UptimeRobot
-Monitor turi HTTP(s), manzil: `https://<servis>.onrender.com/health`, har 5 daqiqada. (Bepul Render uxlab qolmasligi uchun.)
-
-## Dizaynni ko'rish (serversiz)
-`/?demo=1` — namunaviy ma'lumotlar bilan.
+## Muhit o'zgaruvchilari (Render)
+`BOT_TOKEN`, `ADMIN_BOT_TOKEN`, `ADMIN_IDS`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`.

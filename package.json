@@ -1,7 +1,7 @@
 {
   "name": "green-market",
-  "version": "1.0.0",
-  "description": "Green Market — Telegram mini app onlayn do'kon",
+  "version": "2.0.0",
+  "description": "Green Market — do'kon keshbek kartasi (Telegram mini app + kassa paneli)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
