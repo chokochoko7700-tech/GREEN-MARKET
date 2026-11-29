@@ -111,6 +111,34 @@ function limit(req, key, max) {
 }
 setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (now > v.reset) hits.delete(k); }, 120e3).unref();
 
+// ---------- Katalog (hamma uchun ochiq, 30 soniya keshlanadi) ----------
+const P_FIELDS = 'id,category_id,name_uz,name_ru,desc_uz,desc_ru,image,unit,price,old_price,in_stock,popular,sort,barcode';
+let catCache = { at: 0, data: null };
+async function catalog(force) {
+  if (!force && catCache.data && Date.now() - catCache.at < 30e3) return catCache.data;
+  const [categories, products] = await Promise.all([
+    db.select('categories', 'active=eq.true&select=id,name_uz,name_ru,grp,image,sort&order=sort.asc,id.asc'),
+    db.select('products', `active=eq.true&select=${P_FIELDS}&order=sort.asc,id.asc`),
+  ]);
+  catCache = { at: Date.now(), data: { categories, products: products.map(({ barcode, ...x }) => x) } };
+  return catCache.data;
+}
+const PRODUCT_KEYS = ['category_id', 'name_uz', 'name_ru', 'desc_uz', 'desc_ru', 'image', 'unit', 'price', 'old_price', 'in_stock', 'popular', 'sort', 'barcode', 'active'];
+function productPatch(b) {
+  const out = {};
+  for (const k of PRODUCT_KEYS) if (b[k] !== undefined) out[k] = b[k];
+  if (out.name_uz !== undefined) { out.name_uz = String(out.name_uz).trim().slice(0, 120); if (out.name_uz.length < 2) throw err(400, 'Mahsulot nomini yozing'); }
+  if (out.name_ru !== undefined) out.name_ru = String(out.name_ru || '').trim().slice(0, 120) || null;
+  if (out.price !== undefined) { out.price = Math.round(Number(out.price)); if (!(out.price >= 0 && out.price < 1e9)) throw err(400, 'Narx noto\'g\'ri'); }
+  if (out.old_price !== undefined) out.old_price = out.old_price ? Math.round(Number(out.old_price)) || null : null;
+  if (out.unit !== undefined) out.unit = out.unit === 'kg' ? 'kg' : 'dona';
+  if (out.category_id !== undefined) out.category_id = Number(out.category_id) || null;
+  if (out.barcode !== undefined) out.barcode = String(out.barcode || '').replace(/\D/g, '').slice(0, 20) || null;
+  for (const k of ['in_stock', 'popular', 'active']) if (out[k] !== undefined) out[k] = Boolean(out[k]);
+  if (out.image !== undefined) out.image = out.image ? String(out.image).slice(0, 600) : null;
+  return out;
+}
+
 const tzDayStart = (daysAgo = 0) => { const d = new Date(Date.now() + 5 * 3600e3); d.setUTCHours(0, 0, 0, 0); return new Date(d.getTime() - 5 * 3600e3 - daysAgo * 86400e3).toISOString(); };
 const cleanCode = (s) => String(s || '').replace(/\D/g, '');
 const kassaCustomer = (u) => ({ ...publicUser(u), username: u.username, blocked: Boolean(u.blocked) });
@@ -120,6 +148,8 @@ async function api(req, res, url) {
   const m = req.method;
 
   if (p === '/api/version') return json(res, 200, { version: cfg.VERSION, app: cfg.APP_VERSION, build: cfg.BUILD, built_at: cfg.BUILT_AT });
+
+  if (p === '/api/catalog' && m === 'GET') return json(res, 200, await catalog());
 
   // ===== Mijoz =====
   if (p === '/api/me' && m === 'GET') {
@@ -218,6 +248,10 @@ async function api(req, res, url) {
       if (u.blocked) throw err(403, 'Karta bloklangan');
       return json(res, 200, { type: 'card', customer: kassaCustomer(u) });
     }
+    if (code.length >= 8 && code.length <= 14) {
+      const prod = await db.one('products', `barcode=eq.${code}&select=${P_FIELDS},active`);
+      if (prod) return json(res, 200, { type: 'product', product: prod });
+    }
     throw err(400, 'Bu Green Market kartasi emas');
   }
   if (p === '/api/kassa/earn' && m === 'POST') {
@@ -300,6 +334,38 @@ async function api(req, res, url) {
       cards: total.length,
       liability: total.reduce((s, x) => s + Number(x.balance || 0), 0),
     });
+  }
+  if (p === '/api/kassa/products' && m === 'GET') {
+    const [categories, products] = await Promise.all([
+      db.select('categories', 'active=eq.true&select=id,name_uz,grp,image,sort&order=sort.asc,id.asc'),
+      db.select('products', `select=${P_FIELDS},active&order=active.desc,sort.asc,id.asc&limit=2000`),
+    ]);
+    return json(res, 200, { categories, products });
+  }
+  if (p === '/api/kassa/products' && m === 'POST') {
+    const patch = productPatch(await readBody(req));
+    if (!patch.name_uz) throw err(400, 'Mahsulot nomini yozing');
+    if (patch.price === undefined) throw err(400, 'Narxni kiriting');
+    const row = await db.insert('products', { unit: 'dona', in_stock: true, active: true, sort: 100, ...patch });
+    catCache.at = 0;
+    return json(res, 200, { product: row });
+  }
+  const pr = p.match(/^\/api\/kassa\/products\/(\d+)$/);
+  if (pr && m === 'PATCH') {
+    const row = await db.update('products', `id=eq.${pr[1]}`, productPatch(await readBody(req)));
+    if (!row) throw err(404, 'Mahsulot topilmadi');
+    catCache.at = 0;
+    return json(res, 200, { product: row });
+  }
+  if (p === '/api/kassa/upload' && m === 'POST') {
+    const b = await readBody(req, 6 * 1024 * 1024);
+    const mm = String(b.data || '').match(/^data:(image\/(png|jpeg|webp));base64,(.+)$/);
+    if (!mm) throw err(400, 'Rasm formati noto\'g\'ri (PNG, JPG, WEBP)');
+    const buf = Buffer.from(mm[3], 'base64');
+    if (buf.length > 4 * 1024 * 1024) throw err(413, 'Rasm 4 MB dan katta');
+    const ext = mm[2] === 'jpeg' ? 'jpg' : mm[2];
+    const url = await db.upload(`catalog/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`, buf, mm[1]);
+    return json(res, 200, { url });
   }
   if (p === '/api/kassa/settings' && m === 'PATCH') {
     const b = await readBody(req);

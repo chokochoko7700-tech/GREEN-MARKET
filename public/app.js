@@ -16,7 +16,8 @@ const store = {
 /* ---------- Matnlar ---------- */
 const L = {
   uz: {
-    tCard: 'Karta', tHistory: 'Tarix', tSettings: 'Sozlamalar',
+    tCard: 'Karta', tCatalog: 'Katalog', tHistory: 'Tarix', tSettings: 'Sozlamalar',
+    search: 'Mahsulot qidirish', deals: 'Chegirmalar', popular: 'Ommabop', perKg: 'kg', perPc: 'dona', soldOut: "Sotuvda yo'q", nothing: 'Hech narsa topilmadi', inStore: "Narxlar do'kondagi narx bilan bir xil", cbHint: (p, th) => `${th} so'mdan ortiq xariddan ${p}% keshbek`, products: 'mahsulot', noProducts: "Bu bo'limda hozircha mahsulot yo'q",
     hi: 'Salom', balance: 'Keshbek balansi', sum: "so'm",
     showCard: "Kartani ko'rsatish", useCb: 'Keshbekni ishlatish',
     rule: (th, p) => `${th} so'mdan ortiq har xariddan ${p}% keshbek`,
@@ -39,7 +40,8 @@ const L = {
     official: 'Faqat Green Market do\'konlarida amal qiladi', holder: 'Karta egasi',
   },
   ru: {
-    tCard: 'Карта', tHistory: 'История', tSettings: 'Настройки',
+    tCard: 'Карта', tCatalog: 'Каталог', tHistory: 'История', tSettings: 'Настройки',
+    search: 'Поиск товаров', deals: 'Скидки', popular: 'Популярное', perKg: 'кг', perPc: 'шт', soldOut: 'Нет в наличии', nothing: 'Ничего не найдено', inStore: 'Цены такие же, как в магазине', cbHint: (p, th) => `${p}% кешбэка с покупки от ${th} сум`, products: 'товаров', noProducts: 'В этом разделе пока нет товаров',
     hi: 'Привет', balance: 'Баланс кешбэка', sum: 'сум',
     showCard: 'Показать карту', useCb: 'Потратить кешбэк',
     rule: (th, p) => `${p}% кешбэка с каждой покупки от ${th} сум`,
@@ -86,6 +88,7 @@ const I = {
   refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
   tool: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-5-5 8-8z" opacity=".0"/><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   bag: '<svg viewBox="0 0 24 24"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
 };
 
 /* ---------- Tarmoq ---------- */
@@ -164,7 +167,7 @@ let lastRoute = '';
 function render(animate) {
   const r = route(); const page = r[0];
   const v = $('#view');
-  const tabs = ['card', 'history', 'settings'];
+  const tabs = ['card', 'catalog', 'history', 'settings'];
   $('#tabs').hidden = !S.registered;
   $$('#tabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === page));
   showBack(!tabs.includes(page));
@@ -172,7 +175,7 @@ function render(animate) {
   if (animate && key !== lastRoute) { v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); }
   lastRoute = key;
   if (!S.registered) return unregistered(v);
-  ({ card, history: historyPage, settings, profile, privacy, terms, about, help }[page] || card)(v, r);
+  ({ card, catalog: catalogPage, cat: catPage, history: historyPage, settings, profile, privacy, terms, about, help }[page] || card)(v, r);
   scrollTo(0, 0);
 }
 
@@ -363,6 +366,89 @@ function about(v) {
   $('#chk').onclick = () => { hap(); checkVersion(true); };
 }
 
+/* ---------- Katalog ---------- */
+let CAT = null, catLoading = null;
+async function loadCatalog() {
+  if (CAT && Date.now() - CAT.at < 60e3) return CAT;
+  catLoading = catLoading || api('/api/catalog').then((d) => { CAT = { ...d, at: Date.now() }; return CAT; }).finally(() => { catLoading = null; });
+  return catLoading;
+}
+const pname = (p) => (S.lang === 'ru' && p.name_ru) || p.name_uz;
+const cname = (c) => (S.lang === 'ru' && c.name_ru) || c.name_uz;
+const fe3d = (n) => `https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@main/assets/${encodeURIComponent(n)}/3D/${n.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_3d.png`;
+const feFlat = (n) => `https://api.iconify.design/fluent-emoji/${n.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
+function catArt(c) {
+  const im = String(c.image || '');
+  if (im.startsWith('fe:')) return `<span class="art n${Math.min(2, im.slice(3).split('|').length)}">${im.slice(3).split('|').filter(Boolean).slice(0, 2).map((n) => `<img src="${fe3d(n)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${feFlat(n)}'">`).join('')}</span>`;
+  return im ? `<span class="art n1"><img src="${esc(im)}" alt="" loading="lazy"></span>` : '';
+}
+const unitTxt = (p) => (p.unit === 'kg' ? '/' + tr('perKg') : '');
+function pcard(p) {
+  const off = p.old_price && p.old_price > p.price ? Math.round((1 - p.price / p.old_price) * 100) : 0;
+  return `<button class="pc ${p.in_stock ? '' : 'out'}" data-p="${p.id}">
+    <span class="pc-img">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : I.bag}${off ? `<i class="off">−${off}%</i>` : ''}</span>
+    <span class="pc-pr"><b>${fmt(p.price)}</b> <small>${tr('sum')}${unitTxt(p)}</small>${off ? `<s>${fmt(p.old_price)}</s>` : ''}</span>
+    <span class="pc-n">${esc(pname(p))}</span>
+    ${p.in_stock ? '' : `<span class="pc-out">${tr('soldOut')}</span>`}</button>`;
+}
+const skelGrid = (n = 6) => `<div class="pgrid">${'<div class="pc sk-pc"><span class="pc-img"></span><i></i><i class="s"></i></div>'.repeat(n)}</div>`;
+
+async function catalogPage(v) {
+  v.innerHTML = `<header class="page-h"><h1>${tr('tCatalog')}</h1></header>
+    <label class="search">${I.search}<input id="cq" type="search" placeholder="${tr('search')}" autocomplete="off" enterkeyhint="search"></label>
+    <div id="catBody">${skelGrid(4)}</div>`;
+  let d;
+  try { d = await loadCatalog(); } catch (e) { $('#catBody').innerHTML = `<div class="empty">${I.info}<b>${tr('err')}</b><small>${esc(e.message)}</small></div>`; return; }
+  const body = $('#catBody'); if (!body) return;
+  const drawHome = () => {
+    const deals = d.products.filter((p) => p.in_stock && p.old_price > p.price);
+    const pop = d.products.filter((p) => p.in_stock && p.popular && !(p.old_price > p.price));
+    const groups = []; const seen = {};
+    for (const c of d.categories) {
+      if (!d.products.some((p) => p.category_id === c.id)) continue;
+      const g = c.grp || ''; if (!seen[g]) { seen[g] = { g, list: [] }; groups.push(seen[g]); } seen[g].list.push(c);
+    }
+    const spans = (n) => { const out = []; const pat = [[4, 8], [6, 6], [8, 4], [6, 6]]; let r = 0, left = n; while (left > 0) { if (left === 1) { out.push(12); left = 0; } else if (left === 3) { out.push(4, 4, 4); left = 0; } else { out.push(...pat[r++ % 4]); left -= 2; } } return out; };
+    body.innerHTML = `
+      ${deals.length ? `<div class="sec-h"><h2>${tr('deals')}</h2></div><div class="hrow">${deals.slice(0, 12).map(pcard).join('')}</div>` : ''}
+      ${pop.length ? `<div class="sec-h"><h2>${tr('popular')}</h2></div><div class="hrow">${pop.slice(0, 12).map(pcard).join('')}</div>` : ''}
+      ${groups.map(({ g, list }) => { const sp = spans(list.length); return `<div class="sec-h"><h2>${esc(g)}</h2></div><div class="tiles">${list.map((c, i) => `<button class="tile ${sp[i] === 12 ? 'full' : ''}" data-go="cat/${c.id}" style="grid-column:span ${sp[i]}"><b>${esc(cname(c))}</b>${catArt(c)}</button>`).join('')}</div>`; }).join('')}
+      <p class="note-s">${I.info}${tr('inStore')}</p>`;
+  };
+  const drawSearch = (q) => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const res = d.products.filter((p) => { const t = `${p.name_uz} ${p.name_ru || ''}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+    body.innerHTML = res.length ? `<div class="pgrid">${res.map(pcard).join('')}</div>` : `<div class="empty">${I.search}<b>${tr('nothing')}</b></div>`;
+  };
+  drawHome();
+  let tmr; $('#cq').oninput = (e) => { clearTimeout(tmr); const q = e.target.value.trim(); tmr = setTimeout(() => (q ? drawSearch(q) : drawHome()), 180); };
+}
+
+async function catPage(v, r) {
+  v.innerHTML = `<header class="page-h"><h1>&nbsp;</h1></header>${skelGrid(6)}`;
+  let d; try { d = await loadCatalog(); } catch (e) { return; }
+  const c = d.categories.find((x) => x.id === Number(r[1]));
+  const list = d.products.filter((p) => p.category_id === Number(r[1])).sort((a, b) => (b.in_stock - a.in_stock));
+  if (route()[0] !== 'cat') return;
+  v.innerHTML = `<header class="page-h"><h1>${esc(c ? cname(c) : tr('tCatalog'))}</h1><p>${list.length} ${tr('products')}</p></header>
+    ${list.length ? `<div class="pgrid">${list.map(pcard).join('')}</div>` : `<div class="empty">${I.bag}<b>${tr('noProducts')}</b></div>`}`;
+}
+
+function productSheet(id) {
+  const p = CAT?.products.find((x) => x.id === id); if (!p) return;
+  const off = p.old_price && p.old_price > p.price ? Math.round((1 - p.price / p.old_price) * 100) : 0;
+  const desc = (S.lang === 'ru' && p.desc_ru) || p.desc_uz;
+  openSheet(`<div class="pp">
+    <div class="pp-img">${p.image ? `<img src="${esc(p.image)}" alt="">` : I.bag}${off ? `<i class="off">−${off}%</i>` : ''}</div>
+    <h3 class="pp-n">${esc(pname(p))}</h3>
+    <div class="pp-pr"><b>${fmt(p.price)}</b> <em>${tr('sum')}${unitTxt(p)}</em>${off ? `<s>${fmt(p.old_price)}</s>` : ''}</div>
+    ${p.in_stock ? '' : `<p class="pp-out">${tr('soldOut')}</p>`}
+    ${desc ? `<p class="pp-d">${esc(desc)}</p>` : ''}
+    <div class="pp-cb">${I.wallet}<span>${tr('cbHint', S.settings.percent, fmt(S.settings.threshold))}</span></div>
+    <p class="note-s">${I.info}${tr('inStore')}</p></div>`);
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (b) { hap(); productSheet(Number(b.dataset.p)); } });
+
 /* ---------- Karta QR (keshbek yig'ish) ---------- */
 let watchT = null;
 function stopWatch() { clearInterval(watchT); watchT = null; }
@@ -475,6 +561,7 @@ async function boot() {
     applyTheme(); applyLang();
     await new Promise((res) => setTimeout(res, Math.max(0, 450 - (Date.now() - t0))));
     render();
+    if (r.registered) setTimeout(() => loadCatalog().catch(() => {}), 600);
     const up = store.get('justUpdated', null);
     if (up) { store.set('justUpdated', null); setTimeout(() => toast('✨ ' + tr('updated') + ' · v' + String(up).split('-')[0]), 500); }
   } catch (e) {
