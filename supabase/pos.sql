@@ -1,0 +1,12 @@
+-- POS (kassa): ombor, sotuv, cheklar, qarzlar, xodimlar.
+-- Supabase'ga "pos_kassa" migratsiyasi sifatida qo'llangan (2026-12-03). Qayta ishga tushirish xavfsiz (if not exists / or replace).
+-- To'liq matn: Supabase → Database → Migrations → pos_kassa.
+--
+-- Jadvallar: staff (PIN, ruxsatlar), sales (chek, client_id — oflayn navbat uchun takrorlanmaydi),
+--            sale_items, debts (nasiya: in = mijoz menga, out = men optomchiga), stock_log (ombor jurnali).
+-- products ga: cost (kelish narxi), stock (qoldiq), barcode noyob.
+-- Funksiyalar (faqat service_role):
+--   pos_sale(p jsonb)                         — chek + qatorlar + qoldiqni kamaytirish, qarzga bo'lsa debts ga yozadi
+--   pos_cancel(p_id bigint, p_staff int)      — chekni bekor qilish, tovar omborga qaytadi
+--   pos_receive(p_items jsonb, p_staff, p_ref)— qabul: qoldiq +, kelish/sotish narxi yangilanadi
+--   pos_count(p_items jsonb, p_staff)         — inventarizatsiya: haqiqiy son, farqlar jurnalga

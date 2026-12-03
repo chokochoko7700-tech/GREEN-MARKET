@@ -10,6 +10,7 @@ const tgs = require('./src/tg');
 const bot = require('./src/bot');
 const adminBot = require('./src/adminbot');
 const cards = require('./src/cards');
+const pos = require('./src/pos');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
@@ -113,6 +114,7 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (now >
 
 // ---------- Katalog (hamma uchun ochiq, 30 soniya keshlanadi) ----------
 const P_FIELDS = 'id,category_id,name_uz,name_ru,desc_uz,desc_ru,image,unit,price,old_price,in_stock,popular,sort,barcode';
+const P_FIELDS_K = P_FIELDS + ',stock,cost';
 let catCache = { at: 0, data: null };
 async function catalog(force) {
   if (!force && catCache.data && Date.now() - catCache.at < 30e3) return catCache.data;
@@ -123,7 +125,7 @@ async function catalog(force) {
   catCache = { at: Date.now(), data: { categories, products: products.map(({ barcode, ...x }) => x) } };
   return catCache.data;
 }
-const PRODUCT_KEYS = ['category_id', 'name_uz', 'name_ru', 'desc_uz', 'desc_ru', 'image', 'unit', 'price', 'old_price', 'in_stock', 'popular', 'sort', 'barcode', 'active'];
+const PRODUCT_KEYS = ['category_id', 'name_uz', 'name_ru', 'desc_uz', 'desc_ru', 'image', 'unit', 'price', 'old_price', 'in_stock', 'popular', 'sort', 'barcode', 'active', 'cost', 'stock'];
 function productPatch(b) {
   const out = {};
   for (const k of PRODUCT_KEYS) if (b[k] !== undefined) out[k] = b[k];
@@ -134,6 +136,8 @@ function productPatch(b) {
   if (out.unit !== undefined) out.unit = out.unit === 'kg' ? 'kg' : 'dona';
   if (out.category_id !== undefined) out.category_id = Number(out.category_id) || null;
   if (out.barcode !== undefined) out.barcode = String(out.barcode || '').replace(/\D/g, '').slice(0, 20) || null;
+  if (out.cost !== undefined) { out.cost = Math.round(Number(out.cost) || 0); if (!(out.cost >= 0 && out.cost < 1e9)) throw err(400, 'Kelish narxi noto\'g\'ri'); }
+  if (out.stock !== undefined) { out.stock = Math.round(Number(String(out.stock).replace(',', '.')) * 1000) / 1000; if (!Number.isFinite(out.stock)) throw err(400, 'Qoldiq noto\'g\'ri'); }
   for (const k of ['in_stock', 'popular', 'active']) if (out[k] !== undefined) out[k] = Boolean(out[k]);
   if (out.image !== undefined) out.image = out.image ? String(out.image).slice(0, 600) : null;
   return out;
@@ -223,8 +227,12 @@ async function api(req, res, url) {
   if (!p.startsWith('/api/kassa/')) throw err(404, 'Topilmadi');
   const sess = await kassa(req);
   const cashier = sess.admin_id;
+  // Xodimlar va POS (sotuv, ombor, qarz, hisobot)
+  if (await pos.handle(req, res, url, sess, { json, readBody, limit }) !== false) return;
+  const me = await pos.staffOf(req, sess);
+  if (p !== '/api/kassa/me' && p !== '/api/kassa/logout') pos.need(me);
 
-  if (p === '/api/kassa/me') return json(res, 200, { admin_id: cashier, settings: await cards.settings(), version: cfg.VERSION });
+  if (p === '/api/kassa/me') return json(res, 200, { admin_id: cashier, settings: await cards.settings(), version: cfg.VERSION, staff: me ? { id: me.id, name: me.name, role: me.role } : null });
   if (p === '/api/kassa/logout' && m === 'POST') {
     await db.update('kassa_sessions', `code=eq.${sess.code}`, { expires_at: new Date().toISOString() });
     sessionCache.clear();
@@ -255,6 +263,7 @@ async function api(req, res, url) {
     throw err(400, 'Bu Green Market kartasi emas');
   }
   if (p === '/api/kassa/earn' && m === 'POST') {
+    pos.need(me, 'cashback');
     const b = await readBody(req);
     const purchase = Math.round(Number(b.purchase) || 0);
     if (purchase < 1000 || purchase > 1e9) throw err(400, 'Xarid summasini to\'g\'ri kiriting');
@@ -266,6 +275,7 @@ async function api(req, res, url) {
     } catch (e) { throw err(400, cards.dbError(e)); }
   }
   if (p === '/api/kassa/spend' && m === 'POST') {
+    pos.need(me, 'cashback');
     const b = await readBody(req);
     const amount = Math.round(Number(b.amount) || 0);
     const token = cleanCode(b.token);
@@ -277,6 +287,7 @@ async function api(req, res, url) {
     } catch (e) { throw err(400, cards.dbError(e)); }
   }
   if (p === '/api/kassa/adjust' && m === 'POST') {
+    pos.need(me, 'cashback');
     const b = await readBody(req);
     const delta = Math.round(Number(b.delta) || 0);
     const note = String(b.note || '').trim().slice(0, 200);
@@ -338,26 +349,39 @@ async function api(req, res, url) {
   if (p === '/api/kassa/products' && m === 'GET') {
     const [categories, products] = await Promise.all([
       db.select('categories', 'active=eq.true&select=id,name_uz,grp,image,sort&order=sort.asc,id.asc'),
-      db.select('products', `select=${P_FIELDS},active&order=active.desc,sort.asc,id.asc&limit=2000`),
+      db.select('products', `select=${P_FIELDS_K},active&order=active.desc,sort.asc,id.asc&limit=5000`),
     ]);
-    return json(res, 200, { categories, products });
+    return json(res, 200, { categories, products: pos.can(me, 'see_cost') ? products : products.map(({ cost, ...x }) => x) });
   }
   if (p === '/api/kassa/products' && m === 'POST') {
+    pos.need(me, 'products');
     const patch = productPatch(await readBody(req));
+    if (!pos.can(me, 'see_cost')) delete patch.cost;
     if (!patch.name_uz) throw err(400, 'Mahsulot nomini yozing');
     if (patch.price === undefined) throw err(400, 'Narxni kiriting');
-    const row = await db.insert('products', { unit: 'dona', in_stock: true, active: true, sort: 100, ...patch });
+    let row;
+    try { row = await db.insert('products', { unit: 'dona', in_stock: true, active: true, sort: 100, ...patch }); }
+    catch (e) { if (/products_barcode_uq|23505/.test(e.message)) throw err(400, 'Bu shtrix-kod boshqa mahsulotda bor'); throw e; }
+    if (row && Number(row.stock)) await db.insert('stock_log', { product_id: row.id, delta: row.stock, stock_after: row.stock, reason: 'edit', ref: 'Yangi mahsulot', staff_id: me.id }).catch(() => {});
     catCache.at = 0;
     return json(res, 200, { product: row });
   }
   const pr = p.match(/^\/api\/kassa\/products\/(\d+)$/);
   if (pr && m === 'PATCH') {
-    const row = await db.update('products', `id=eq.${pr[1]}`, productPatch(await readBody(req)));
+    pos.need(me, 'products');
+    const patch = productPatch(await readBody(req));
+    if (!pos.can(me, 'see_cost')) delete patch.cost;
+    const before = patch.stock !== undefined ? await db.one('products', `id=eq.${pr[1]}&select=stock`) : null;
+    let row;
+    try { row = await db.update('products', `id=eq.${pr[1]}`, patch); }
+    catch (e) { if (/products_barcode_uq|23505/.test(e.message)) throw err(400, 'Bu shtrix-kod boshqa mahsulotda bor'); throw e; }
     if (!row) throw err(404, 'Mahsulot topilmadi');
+    if (before && Number(before.stock) !== Number(row.stock)) await db.insert('stock_log', { product_id: row.id, delta: Number(row.stock) - Number(before.stock), stock_after: row.stock, reason: 'edit', ref: 'Qo\'lda tahrir', staff_id: me.id }).catch(() => {});
     catCache.at = 0;
     return json(res, 200, { product: row });
   }
   if (p === '/api/kassa/upload' && m === 'POST') {
+    pos.need(me, 'products');
     const b = await readBody(req, 6 * 1024 * 1024);
     const mm = String(b.data || '').match(/^data:(image\/(png|jpeg|webp));base64,(.+)$/);
     if (!mm) throw err(400, 'Rasm formati noto\'g\'ri (PNG, JPG, WEBP)');
@@ -368,6 +392,7 @@ async function api(req, res, url) {
     return json(res, 200, { url });
   }
   if (p === '/api/kassa/settings' && m === 'PATCH') {
+    pos.need(me, 'settings');
     const b = await readBody(req);
     return json(res, 200, { settings: await cards.saveSettings(b) });
   }

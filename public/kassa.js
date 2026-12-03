@@ -40,11 +40,12 @@ const LOGO = '<svg viewBox="0 0 48 48" class="logo-svg"><rect width="48" height=
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json', 'X-Kassa': S.token },
+    headers: { 'Content-Type': 'application/json', 'X-Kassa': S.token, 'X-Staff': S.staffTok || '' },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/api/kassa/login')) { logout(true); throw new Error(data.error || 'Qaytadan kiring'); }
+  if (res.status === 428 && S.staff) { lockStaff(); throw new Error(data.error || 'PIN bilan kiring'); }
   if (!res.ok) throw new Error(data.error || 'Xatolik');
   return data;
 }
@@ -91,7 +92,7 @@ document.addEventListener('keydown', (e) => {
   const now = performance.now();
   if (e.key === 'Enter') {
     const code = scanBuf.s;
-    const fast = code.length >= 12 && now - scanBuf.t < 120;
+    const fast = code.length >= 6 && now - scanBuf.t < 120;
     if (fast && scanBuf.el && scanBuf.el.id === 'pbc') { e.preventDefault(); scanBuf.s = ''; beep(true); return; } // shtrix-kod maydoniga yozilsin
     if (fast) {
       e.preventDefault(); e.stopPropagation();
@@ -145,30 +146,35 @@ async function loginScreen() {
 async function logout(silent) {
   if (!silent) { try { await api('/api/kassa/logout', { method: 'POST' }); } catch {} }
   S.token = ''; localStorage.removeItem(TOKEN_KEY);
+  S.staffTok = ''; S.staff = null; localStorage.removeItem('gm_staff_tok');
   loginScreen();
 }
 
 /* ---------- Asosiy ko'rinish ---------- */
-const NAV = [['kassa', 'Kassa', I.scan], ['customers', 'Mijozlar', I.users], ['products', 'Mahsulotlar', I.box], ['tx', 'Amallar', I.list], ['settings', 'Sozlamalar', I.gear]];
+const NAV_ALL = [['pos', 'Sotuv', I.bag], ['receipts', 'Cheklar', I.list], ['kassa', 'Keshbek', I.card, 'cashback'], ['customers', 'Mijozlar', I.users], ['products', 'Mahsulotlar', I.box],
+  ['receive', 'Qabul', I.down, 'receive'], ['inventory', 'Inventarizatsiya', I.check, 'inventory'], ['debts', 'Qarzlar', I.wallet], ['report', 'Hisobot', I.scan, 'reports'],
+  ['tx', 'Keshbek tarixi', I.list, 'cashback'], ['staff', 'Xodimlar', I.users, 'staff'], ['settings', 'Sozlamalar', I.gear]];
+const navList = () => NAV_ALL.filter((x) => !x[3] || can(x[3]));
 function shell() {
   $('#app').innerHTML = `<div class="shell">
     <aside class="side">
       <div class="brand">${LOGO}<div><b>Green Market</b><small>Kassa</small></div></div>
-      <nav>${NAV.map(([k, l, ic]) => `<button data-page="${k}">${ic}<span>${l}</span></button>`).join('')}</nav>
-      <div class="side-foot"><button id="lo">${I.out}<span>Chiqish</span></button><small>v${esc(window.APP_VERSION)}</small></div>
+      <nav>${navList().map(([k, l, ic]) => `<button data-page="${k}">${ic}<span>${l}</span></button>`).join('')}</nav>
+      <div class="side-foot"><div class="ps-me"><i class="ava sm">${esc(initials(S.staff?.name))}</i><span><b>${esc(S.staff?.name || '')}</b><small>${S.staff?.role === 'owner' ? 'Egasi' : 'Kassir'}</small></span></div><button id="sw">${I.users}<span>Kassirni almashtirish</span></button><button id="lo">${I.out}<span>Qurilmadan chiqish</span></button><small>v${esc(window.APP_VERSION)}</small></div>
     </aside>
     <main class="main" id="main"></main>
     <div class="drawer" id="drawer" hidden><div class="drawer-bg" data-dclose></div><div class="drawer-card" id="drawerCard"></div></div>
   </div>`;
   $$('.side nav button').forEach((b) => b.onclick = () => show(b.dataset.page));
-  $('#lo').onclick = () => { if (confirm('Kassa panelidan chiqasizmi?')) logout(); };
+  $('#lo').onclick = () => { if (confirm('Bu kompyuterni kassadan chiqarasizmi? Qayta kirish uchun admin botda tasdiqlash kerak bo\'ladi.')) logout(); };
+  $('#sw').onclick = () => { if (!PS.cart.length || confirm('Savatda tovar bor. Baribir almashtirasizmi?')) lockStaff(); };
   $('#drawer').addEventListener('click', (e) => { if (e.target.closest('[data-dclose]')) closeDrawer(); });
 }
 function show(page) {
   S.page = page; S.current = null;
   $$('.side nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === page));
-  const m = $('#main'); m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter');
-  ({ kassa, customers, products, txPage, settings }[page === 'tx' ? 'txPage' : page])(m);
+  const m = $('#main'); m.classList.remove('enter', 'ps-full'); m.onclick = null; void m.offsetWidth; m.classList.add('enter');
+  ({ pos: posPage, receipts: receiptsPage, kassa, customers, products, receive: receivePage, inventory: inventoryPage, debts: debtsPage, report: reportPage, tx: txPage, staff: staffPage, settings }[page])(m);
 }
 
 /* ---------- KASSA ---------- */
@@ -219,7 +225,7 @@ function resetScan() {
   $('#manual').onsubmit = (e) => { e.preventDefault(); const c = $('#mcode').value.replace(/\D/g, ''); if (c) onScan(c); };
 }
 
-async function onScan(code) {
+async function cbScan(code) {
   if (S.busy) return;
   S.busy = true;
   const p = $('#scanPanel') || document.createElement('div');
@@ -406,15 +412,15 @@ function products(m) {
   m.innerHTML = `<header class="top"><div><h1>Mahsulotlar</h1><p id="pCount">&nbsp;</p></div>
     <div class="tools"><label class="search">${I.search}<input id="pq" placeholder="Nom yoki shtrix-kod" autocomplete="off"></label>
     <select id="pcat"><option value="">Barcha bo'limlar</option></select>
-    <button class="btn primary" id="pAdd">${I.plus} Yangi mahsulot</button></div></header>
+    ${can('products') ? `<button class="btn primary" id="pAdd">${I.plus} Yangi mahsulot</button>` : ''}</div></header>
     <section class="panel"><div class="table prod" id="ptable"><div class="sk-row"></div><div class="sk-row"></div><div class="sk-row"></div></div></section>`;
   const draw = () => {
     const q = $('#pq').value.trim().toLowerCase(); const cat = Number($('#pcat').value) || 0;
     const cats = Object.fromEntries(PRODS.categories.map((c) => [c.id, c.name_uz]));
     const list = PRODS.products.filter((p) => (!cat || p.category_id === cat) && (!q || `${p.name_uz} ${p.name_ru || ''} ${p.barcode || ''}`.toLowerCase().includes(q)));
     $('#pCount').textContent = `${list.filter((p) => p.active).length} ta faol · ${list.filter((p) => p.active && !p.in_stock).length} ta tugagan`;
-    $('#ptable').innerHTML = list.length ? `<div class="tr th"><span>Mahsulot</span><span>Bo'lim</span><span>Shtrix-kod</span><span class="r">Narx</span><span class="r">Holat</span></div>` +
-      list.map((p) => `<button class="tr ${p.active ? '' : 'off'}" data-prod="${p.id}"><span class="who"><i class="thumb">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : I.img}</i><b>${esc(p.name_uz)}</b></span><span>${esc(cats[p.category_id] || '—')}</span><span class="mono">${esc(p.barcode || '—')}</span><span class="r"><b>${fmt(p.price)}</b>${p.unit === 'kg' ? ' /kg' : ''}${p.old_price ? `<br><s class="muted">${fmt(p.old_price)}</s>` : ''}</span><span class="r">${!p.active ? '<i class="badge adjust">Yashirin</i>' : p.in_stock ? '<i class="badge earn">Sotuvda</i>' : '<i class="badge spend">Tugagan</i>'}</span></button>`).join('')
+    $('#ptable').innerHTML = list.length ? `<div class="tr th"><span>Mahsulot</span><span>Qoldiq</span><span>Shtrix-kod</span><span class="r">Narx</span><span class="r">Holat</span></div>` +
+      list.map((p) => `<button class="tr ${p.active ? '' : 'off'}" data-prod="${p.id}"><span class="who"><i class="thumb">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : I.img}</i><b>${esc(p.name_uz)}</b></span><span>${Number(p.stock) <= 3 ? `<i class="badge spend">${Number(p.stock)} ${p.unit}</i>` : Number(p.stock) + ' ' + p.unit}</span><span class="mono">${esc(p.barcode || '—')}</span><span class="r"><b>${fmt(p.price)}</b>${p.unit === 'kg' ? ' /kg' : ''}${p.old_price ? `<br><s class="muted">${fmt(p.old_price)}</s>` : ''}</span><span class="r">${!p.active ? '<i class="badge adjust">Yashirin</i>' : p.in_stock ? '<i class="badge earn">Sotuvda</i>' : '<i class="badge spend">Tugagan</i>'}</span></button>`).join('')
       : '<div class="empty-s">Mahsulot topilmadi</div>';
   };
   loadProducts(true).then(() => {
@@ -423,8 +429,8 @@ function products(m) {
   }).catch((e) => toast(esc(e.message), 'err'));
   let t; $('#pq').oninput = () => { clearTimeout(t); t = setTimeout(draw, 150); };
   $('#pcat').onchange = draw;
-  $('#pAdd').onclick = () => productForm({});
-  $('#ptable').onclick = (e) => { const b = e.target.closest('[data-prod]'); if (b) productForm(PRODS.products.find((x) => x.id === Number(b.dataset.prod))); };
+  if ($('#pAdd')) $('#pAdd').onclick = () => productForm({});
+  $('#ptable').onclick = (e) => { const b = e.target.closest('[data-prod]'); if (b && can('products')) productForm(PRODS.products.find((x) => x.id === Number(b.dataset.prod))); };
 }
 
 async function productForm(p) {
@@ -440,16 +446,23 @@ async function productForm(p) {
       <input class="inp" id="pimgUrl" placeholder="yoki rasm havolasi (https://…)" value="${esc(v.image || '')}">
       <label class="lbl">Nomi (o'zbekcha)</label><input class="inp" id="pnu" required maxlength="120" value="${esc(v.name_uz || '')}">
       <label class="lbl">Nomi (ruscha)</label><input class="inp" id="pnr" maxlength="120" value="${esc(v.name_ru || '')}">
-      <label class="lbl">Bo'lim</label><select id="pc">${PRODS.categories.map((c) => `<option value="${c.id}" ${c.id === v.category_id ? 'selected' : ''}>${esc(c.grp ? c.grp + ' › ' : '')}${esc(c.name_uz)}</option>`).join('')}</select>
+      <label class="lbl">Bo'lim</label><select id="pc"><option value="">— bo'limsiz —</option>${PRODS.categories.map((c) => `<option value="${c.id}" ${c.id === v.category_id ? 'selected' : ''}>${esc(c.grp ? c.grp + ' › ' : '')}${esc(c.name_uz)}</option>`).join('')}</select>
+      ${can('see_cost') ? `<div class="two"><div><label class="lbl">Kelish narxi</label><div class="money sm"><input id="pcost" inputmode="numeric" value="${v.cost ? fmt(v.cost) : ''}"><span>so'm</span></div></div>
+      <div><label class="lbl">Ustama</label><div class="chips" style="margin:0 0 14px">${[10, 15, 20, 25, 30].map((x) => `<button type="button" data-mk="${x}">+${x}%</button>`).join('')}</div></div></div><p class="hint" id="pmg" style="margin-top:-6px"></p>` : ''}
       <div class="two"><div><label class="lbl">Narx</label><div class="money sm"><input id="ppr" inputmode="numeric" value="${v.price != null ? fmt(v.price) : ''}"><span>so'm</span></div></div>
       <div><label class="lbl">Eski narx (chegirma)</label><div class="money sm"><input id="pold" inputmode="numeric" value="${v.old_price ? fmt(v.old_price) : ''}"><span>so'm</span></div></div></div>
       <label class="lbl">O'lchov</label><div class="seg"><label><input type="radio" name="pu" value="dona" ${v.unit !== 'kg' ? 'checked' : ''}><span>Dona</span></label><label><input type="radio" name="pu" value="kg" ${v.unit === 'kg' ? 'checked' : ''}><span>Kilogramm</span></label></div>
-      <label class="lbl">Shtrix-kod</label><input class="inp mono" id="pbc" inputmode="numeric" placeholder="Skaner bilan o'qing yoki yozing" value="${esc(v.barcode || '')}">
+      <div class="two"><div><label class="lbl">Shtrix-kod</label><input class="inp mono" id="pbc" inputmode="numeric" placeholder="Skanerlang (non, tuxum — bo'sh)" value="${esc(v.barcode || '')}"></div>
+      <div><label class="lbl">Ombordagi qoldiq</label><input class="inp" id="pstk" inputmode="decimal" value="${v.stock != null ? Number(v.stock) : ''}" placeholder="0"></div></div>
       <label class="lbl">Tavsif</label><textarea class="inp area" id="pds" maxlength="600">${esc(v.desc_uz || '')}</textarea>
       <div class="checks"><label><input type="checkbox" id="pst" ${v.in_stock ? 'checked' : ''}><span>Sotuvda bor</span></label><label><input type="checkbox" id="ppop" ${v.popular ? 'checked' : ''}><span>Ommabop</span></label><label><input type="checkbox" id="pact" ${v.active ? 'checked' : ''}><span>Ilovada ko'rinsin</span></label></div>
       <button class="btn primary xl" id="psave">${isNew ? "Qo'shish" : 'Saqlash'}</button>
     </form>`;
-  moneyInput($('#ppr')); moneyInput($('#pold'));
+  moneyInput($('#ppr'), () => mg()); moneyInput($('#pold'));
+  const mg = () => { const c = $('#pcost') ? num($('#pcost').value) : 0, pr = num($('#ppr').value); const el = $('#pmg'); if (el) el.innerHTML = c && pr ? `Ustama <b>${Math.round((pr - c) / c * 100)}%</b> · foyda <b>${fmt(pr - c)} so'm</b> (${Math.round((pr - c) / pr * 100)}%)` : ''; };
+  if ($('#pcost')) { moneyInput($('#pcost'), () => mg()); $$('[data-mk]', card).forEach((b) => b.onclick = () => { const c = num($('#pcost').value); if (!c) return toast('Avval kelish narxini yozing', 'err'); $('#ppr').value = fmt(Math.ceil(c * (1 + b.dataset.mk / 100) / 100) * 100); mg(); }); mg(); }
+  if (isNew && v.barcode && !v.name_uz) fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(v.barcode)}.json?fields=product_name,brands,image_front_small_url`).then((x) => x.json()).then((j) => { const n = j && j.status === 1 && j.product && (j.product.product_name || '').trim(); if (n && !$('#pnu').value) { $('#pnu').value = [j.product.brands ? j.product.brands.split(',')[0].trim() : '', n].filter(Boolean).join(' '); toast('Nomi topildi: ' + esc($('#pnu').value), 'ok'); } }).catch(() => {});
+  setTimeout(() => (isNew ? $('#pnu') : null)?.focus(), 80);
   const setImg = (url) => { $('#pimgUrl').value = url; $('#pimg').innerHTML = (url ? `<img src="${esc(url)}" alt="">` : `<span>${I.img}Rasm yuklash</span>`) + '<input type="file" id="pfile" accept="image/png,image/jpeg,image/webp" hidden>'; bindFile(); };
   const bindFile = () => {
     $('#pfile').onchange = async (e) => {
@@ -466,7 +479,8 @@ async function productForm(p) {
   $('#pf').onsubmit = async (e) => {
     e.preventDefault();
     const body = {
-      name_uz: $('#pnu').value, name_ru: $('#pnr').value, category_id: Number($('#pc').value), price: num($('#ppr').value), old_price: num($('#pold').value) || null,
+      name_uz: $('#pnu').value, name_ru: $('#pnr').value, category_id: Number($('#pc').value) || null, price: num($('#ppr').value), old_price: num($('#pold').value) || null,
+      stock: $('#pstk').value === '' ? undefined : Number(String($('#pstk').value).replace(',', '.')) || 0, cost: $('#pcost') ? num($('#pcost').value) : undefined,
       unit: $('input[name=pu]:checked', card).value, barcode: $('#pbc').value, desc_uz: $('#pds').value.trim() || null, image: $('#pimgUrl').value.trim() || null,
       in_stock: $('#pst').checked, popular: $('#ppop').checked, active: $('#pact').checked,
     };
@@ -476,6 +490,8 @@ async function productForm(p) {
       await api(isNew ? '/api/kassa/products' : '/api/kassa/products/' + p.id, { method: isNew ? 'POST' : 'PATCH', body });
       toast(isNew ? "Mahsulot qo'shildi" : 'Saqlandi', 'ok'); beep(true); closeDrawer();
       await loadProducts(true); if (S.page === 'products') products($('#main'));
+      await posReload();
+      if (S.page === 'pos' && isNew && body.barcode) { const np = byBc.get(body.barcode); if (np) addCart(np); }
     } catch (err) { toast(esc(err.message), 'err'); $('#psave').disabled = false; }
   };
 }
@@ -525,6 +541,7 @@ function txPage(m) {
 
 /* ---------- Sozlamalar ---------- */
 function settings(m) {
+  if (!can('settings')) { m.innerHTML = `<header class="top"><div><h1>Sozlamalar</h1></div></header><div class="sgrid">${posSettingsPanel()}</div>`; bindPosSettings(); return; }
   const s = S.settings;
   m.innerHTML = `<header class="top"><div><h1>Sozlamalar</h1><p>Keshbek qoidalari barcha mijozlarga darhol qo'llanadi</p></div></header>
     <div class="sgrid">
@@ -542,7 +559,9 @@ function settings(m) {
         <div class="test"><b>Skanerni tekshirish</b><p>Mijoz kartasidagi QR-kodni skanerlang — Kassa sahifasi o'zi ochiladi va mijoz chiqadi.</p></div>
         <button class="btn" id="lo2">${I.out} Bu qurilmadan chiqish</button>
       </section>
+      ${posSettingsPanel()}
     </div>`;
+  bindPosSettings();
   moneyInput($('#th'), () => ex()); moneyInput($('#ttlS'));
   const ex = () => { const th = num($('#th').value), pc = Number(String($('#pc').value).replace(',', '.')) || 0; const sample = Math.max(th, 250000); $('#ex').innerHTML = `Misol: ${fmt(sample)} so'mlik xarid → <b>${fmt(Math.floor(sample * pc / 100))} so'm</b> keshbek. ${fmt(Math.max(0, th - 10000))} so'mlik xarid → keshbek yo'q.`; };
   $('#pc').oninput = ex; ex();
@@ -555,11 +574,566 @@ function settings(m) {
   $('#lo2').onclick = () => { if (confirm('Kassa panelidan chiqasizmi?')) logout(); };
 }
 
+/* =====================================================================
+   POS: xodimlar (PIN), sotuv, cheklar, qabul, inventarizatsiya, qarzlar, hisobot
+   ===================================================================== */
+const STAFF_KEY = 'gm_staff_tok';
+const can = (perm) => Boolean(S.staff && (S.staff.role === 'owner' || (S.staff.perms && S.staff.perms[perm])));
+const LS = {
+  get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const qf = (q) => String(Math.round(Number(q) * 1000) / 1000);
+const lineSum = (q, p) => Math.round(Number(q) * Number(p));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+const PS = { prods: LS.get('gm_pos_p', []), top: LS.get('gm_pos_top', []), cart: [], cust: null, tab: LS.get('gm_pos_tab', 'top'), receipt: LS.get('gm_pos_rc', true) };
+const PSET = () => ({ pw: 80, foot: 'Xaridingiz uchun rahmat!', shop: 'Green Market', ...LS.get('gm_pos_set', {}) });
+let byId = new Map(), byBc = new Map();
+function indexProds() { byId = new Map(PS.prods.map((p) => [p.id, p])); byBc = new Map(PS.prods.filter((p) => p.barcode).map((p) => [p.barcode, p])); }
+indexProds();
+async function posReload() {
+  try {
+    const r = await api('/api/kassa/pos/products');
+    PS.prods = r.items; LS.set('gm_pos_p', PS.prods); indexProds();
+    // yuborilmagan cheklardagi miqdorlarni qoldiqdan ayiramiz
+    posQ().forEach((s) => s.items.forEach((i) => { const p = byId.get(i.product_id); if (p) p.stock = Number(p.stock) - Number(i.qty); }));
+  } catch {}
+  try { const t = await api('/api/kassa/pos/top'); if (t.items.length) { PS.top = t.items.map((x) => x.id); LS.set('gm_pos_top', PS.top); } } catch {}
+  if (S.page === 'pos') { drawTiles(); }
+}
+
+/* ---------- Oflayn navbat ---------- */
+const posQ = () => LS.get('gm_pos_q', []);
+const setQ = (q) => { LS.set('gm_pos_q', q); updQ(); };
+const posQf = () => LS.get('gm_pos_qf', []);
+function updQ() { const n = posQ().length; const el = $('#qbadge'); if (el) { el.hidden = !n; el.textContent = `Yuborilmagan: ${n}`; } }
+let flushing = false;
+async function flushQ() {
+  if (flushing || !S.staffTok) return; flushing = true; let sent = 0;
+  try {
+    for (;;) {
+      const q = posQ(); if (!q.length) break;
+      const s = q[0];
+      const res = await fetch('/api/kassa/pos/sale', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kassa': S.token, 'X-Staff': S.staffTok }, body: JSON.stringify(s) }).catch(() => null);
+      if (!res) break;                               // internet yo'q
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 428 || res.status >= 500) break;
+      if (!res.ok) { const f = posQf(); f.push({ ...s, err: d.error || 'Xato' }); LS.set('gm_pos_qf', f); toast('Chek qabul qilinmadi: ' + esc(d.error || ''), 'err'); }
+      else if (d.cashback && d.cashback.amount > 0) toast(`Keshbek: +${fmt(d.cashback.amount)} so'm`, 'ok');
+      setQ(posQ().slice(1)); sent++;
+    }
+  } finally { flushing = false; updQ(); }
+  if (sent) posReload();
+}
+setInterval(flushQ, 20000);
+addEventListener('online', flushQ);
+
+/* ---------- Chek chop etish ---------- */
+function printReceipt(r) {
+  const st = PSET(); let el = $('#rcpt');
+  if (!el) { el = document.createElement('div'); el.id = 'rcpt'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="c"><b style="font-size:15px">${esc(st.shop)}</b><br>${dt(r.at)}<br>Chek: ${esc(r.code)}${r.staff ? '<br>Kassir: ' + esc(r.staff) : ''}${r.canceled ? '<br><b>BEKOR QILINGAN</b>' : ''}${r.debtor ? '<br>Qarzga: ' + esc(r.debtor) : ''}</div><hr>`
+    + r.items.map((i) => `<div>${esc(i.name)}</div><div class="r"><span>${qf(i.qty)} x ${fmt(i.price)}</span><span>${fmt(lineSum(i.qty, i.price))}</span></div>`).join('')
+    + `<hr><div class="r"><b>JAMI</b><b>${fmt(r.total)} so'm</b></div>${r.pay ? `<div class="r"><span>To'lov</span><span>${esc(r.pay)}</span></div>` : ''}<hr><div class="c">${esc(st.foot)}</div>`;
+  el.style.cssText = `display:block;position:absolute;left:-9999px;width:${st.pw == 58 ? 48 : 72}mm`;
+  const mm = Math.ceil(el.scrollHeight * 25.4 / 96) + 8;
+  el.style.cssText = `width:${st.pw == 58 ? 48 : 72}mm`;
+  let pg = $('#pgsz'); if (!pg) { pg = document.createElement('style'); pg.id = 'pgsz'; document.head.appendChild(pg); }
+  pg.textContent = `@page{size:${st.pw == 58 ? 58 : 80}mm ${mm}mm;margin:0}`;
+  setTimeout(() => window.print(), 60);
+}
+const PAY = { cash: 'Naqd', card: 'Karta', debt: 'Qarzga' };
+
+/* ---------- Xodim: PIN bilan kirish ---------- */
+async function staffScreen(msg) {
+  let r;
+  try { r = await api('/api/kassa/staff'); } catch (e) { $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Xatolik</h1><p>${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Qayta urinish</button></div></div>`; return; }
+  if (!r.items.length) return ownerSetup();
+  $('#app').innerHTML = `<div class="login"><div class="login-card wide">
+    <div class="brand big">${LOGO}<div><b>Green Market</b><small>Kassa</small></div></div>
+    <h1>Kim ishlaydi?</h1><p>${esc(msg || "Ismingizni tanlang va PIN kodni kiriting")}</p>
+    <div class="ps-staff">${r.items.map((s) => `<button data-sid="${s.id}"><i class="ava">${esc(initials(s.name))}</i><b>${esc(s.name)}</b><small>${s.role === 'owner' ? 'Egasi' : 'Kassir'}</small></button>`).join('')}</div>
+    <button class="btn" id="devOut" style="margin-top:18px">${I.out} Qurilmadan chiqish</button>
+  </div></div>`;
+  $$('.ps-staff button').forEach((b) => b.onclick = () => pinPad(r.items.find((x) => x.id === Number(b.dataset.sid))));
+  $('#devOut').onclick = () => { if (confirm('Bu kompyuterni kassadan chiqarasizmi? Qayta kirish uchun admin bot kerak bo\'ladi.')) logout(); };
+}
+function pinPad(st) {
+  let pin = '';
+  $('#app').innerHTML = `<div class="login"><div class="login-card">
+    <div class="ava big">${esc(initials(st.name))}</div><h1>${esc(st.name)}</h1><p>PIN kodni kiriting</p>
+    <div class="ps-dots" id="dots"></div>
+    <div class="ps-pad">${['1','2','3','4','5','6','7','8','9','←','0','OK'].map((k) => `<button data-k="${k}" class="${k === 'OK' ? 'ok' : ''}">${k}</button>`).join('')}</div>
+    <button class="btn" id="back" style="margin-top:14px">Orqaga</button></div></div>`;
+  const draw = () => { $('#dots').innerHTML = Array.from({ length: Math.max(4, pin.length) }, (_, i) => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join(''); };
+  const go = async () => {
+    if (pin.length < 4) return;
+    try {
+      const r = await api('/api/kassa/staff/login', { method: 'POST', body: { staff_id: st.id, pin } });
+      S.staffTok = r.token; S.staff = r.staff; localStorage.setItem(STAFF_KEY, r.token); beep(true); enter();
+    } catch (e) { beep(false); toast(esc(e.message), 'err'); pin = ''; draw(); $('#dots').classList.add('shake'); setTimeout(() => $('#dots')?.classList.remove('shake'), 500); }
+  };
+  const key = (k) => { if (k === '←') pin = pin.slice(0, -1); else if (k === 'OK') return go(); else if (pin.length < 6) pin += k; draw(); if (pin.length === 6) go(); };
+  $$('.ps-pad button').forEach((b) => b.onclick = () => key(b.dataset.k));
+  $('#back').onclick = () => { document.removeEventListener('keydown', kd, true); staffScreen(); };
+  const kd = (e) => { if (!$('.ps-pad')) return document.removeEventListener('keydown', kd, true); if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('←'); else if (e.key === 'Enter') key('OK'); };
+  document.addEventListener('keydown', kd, true);
+  draw();
+}
+function ownerSetup() {
+  $('#app').innerHTML = `<div class="login"><div class="login-card">
+    <div class="brand big">${LOGO}<div><b>Green Market</b><small>Kassa</small></div></div>
+    <h1>Do'kon egasi</h1><p>Birinchi marta: o'zingizni egasi sifatida yozing. Keyin xodimlarni «Xodimlar» bo'limida qo'shasiz.</p>
+    <form id="of" style="text-align:left"><label class="lbl">Ismingiz</label><input class="inp" id="on" required maxlength="40">
+    <label class="lbl">PIN kod (4–6 raqam)</label><input class="inp" id="op" inputmode="numeric" type="password" maxlength="6" required>
+    <label class="lbl">PIN kodni takrorlang</label><input class="inp" id="op2" inputmode="numeric" type="password" maxlength="6" required>
+    <button class="btn primary xl" style="margin-top:14px">Saqlash va kirish</button></form></div></div>`;
+  $('#of').onsubmit = async (e) => {
+    e.preventDefault();
+    if ($('#op').value !== $('#op2').value) return toast('PIN kodlar bir xil emas', 'err');
+    try { const r = await api('/api/kassa/staff', { method: 'POST', body: { name: $('#on').value, pin: $('#op').value } }); S.staffTok = r.token; S.staff = r.staff; localStorage.setItem(STAFF_KEY, r.token); enter(); }
+    catch (err) { toast(esc(err.message), 'err'); }
+  };
+}
+function lockStaff() { S.staffTok = ''; S.staff = null; localStorage.removeItem(STAFF_KEY); staffScreen(); }
+async function enter() {
+  shell(); updQ(); show('pos'); posReload(); flushQ();
+}
+
+/* ---------- SOTUV ---------- */
+function posPage(m) {
+  m.classList.add('ps-full');
+  m.innerHTML = `<div class="ps">
+    <section class="ps-left">
+      <div class="seg ps-tabs">${[['top', "Ko'p sotiladi"], ['nob', 'Shtrixsiz'], ['kg', 'Kg tovar'], ['all', 'Hammasi']].map(([k, l]) => `<label><input type="radio" name="pt" value="${k}" ${PS.tab === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      <div class="ps-tiles" id="tiles"></div>
+    </section>
+    <section class="ps-mid">
+      <div class="ps-find"><label class="search">${I.search}<input id="psq" autocomplete="off" placeholder="Skanerlang yoki nomini yozing  (F1)"></label><div class="ps-res" id="psres" hidden></div></div>
+      <div id="custBar"></div>
+      <div class="ps-cart panel" id="cart"></div>
+    </section>
+    <section class="ps-right">
+      <div class="ps-total"><small>JAMI · <span id="pcnt">0</span> xil</small><b id="psum">0</b><em>so'm</em></div>
+      <label class="ps-rc"><input type="checkbox" id="rc" ${PS.receipt ? 'checked' : ''}><span>Chek chiqarilsin</span></label>
+      <button class="btn primary xl" id="payCash">Naqd <kbd>F9</kbd></button>
+      <button class="btn xl" id="payCard">Karta <kbd>F10</kbd></button>
+      <button class="btn xl ps-debt" id="payDebt">Qarzga yozish</button>
+      <button class="btn" id="kgBtn">${I.box} Kg tovar (tarozi)</button>
+      <button class="btn" id="clr" style="color:var(--neg)">${I.x} Savatni tozalash</button>
+      <div class="ps-who"><b>${esc(S.staff.name)}</b><span id="qbadge" class="badge spend" hidden></span><button class="btn" id="lock">Kassirni almashtirish</button></div>
+    </section></div>`;
+  $$('input[name=pt]').forEach((r) => r.onchange = () => { PS.tab = r.value; LS.set('gm_pos_tab', PS.tab); drawTiles(); });
+  $('#tiles').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (b) addCart(byId.get(Number(b.dataset.pid))); };
+  const q = $('#psq');
+  q.oninput = () => posSearch(q.value);
+  q.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const f = $('#psres [data-pid]'); const v = q.value.trim(); if (/^\d{6,}$/.test(v)) { q.value = ''; posSearch(''); onScan(v); } else if (f) f.click(); } };
+  $('#psres').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (b) { addCart(byId.get(Number(b.dataset.pid))); q.value = ''; posSearch(''); q.focus(); } };
+  $('#rc').onchange = () => { PS.receipt = $('#rc').checked; LS.set('gm_pos_rc', PS.receipt); };
+  $('#payCash').onclick = () => pay('cash');
+  $('#payCard').onclick = () => pay('card');
+  $('#payDebt').onclick = payDebt;
+  $('#kgBtn').onclick = kgPick;
+  $('#clr').onclick = () => { if (PS.cart.length && confirm('Savat tozalansinmi?')) { PS.cart = []; PS.cust = null; drawCart(); } };
+  $('#lock').onclick = () => { if (!PS.cart.length || confirm('Savatda tovar bor. Baribir almashtirasizmi?')) lockStaff(); };
+  drawTiles(); drawCart(); updQ();
+  setTimeout(() => q.focus(), 60);
+}
+function tileList() {
+  const act = PS.prods.filter((p) => p.active !== false);
+  if (PS.tab === 'top') return PS.top.map((id) => byId.get(id)).filter((p) => p && p.active !== false);
+  if (PS.tab === 'nob') return act.filter((p) => !p.barcode && p.unit !== 'kg');
+  if (PS.tab === 'kg') return act.filter((p) => p.unit === 'kg');
+  return act;
+}
+function drawTiles() {
+  const el = $('#tiles'); if (!el) return;
+  const l = tileList().slice(0, 300);
+  el.innerHTML = l.length ? l.map((p) => `<button class="ps-tile ${p.unit === 'kg' ? 'kg' : ''} ${Number(p.stock) <= 0 ? 'out' : ''}" data-pid="${p.id}">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : ''}<span>${esc(p.name_uz)}</span><b>${fmt(p.price)}${p.unit === 'kg' ? ' /kg' : ''}</b></button>`).join('')
+    : `<div class="empty-s">${PS.tab === 'top' ? "Sotuvlar ko'paygach bu yerda eng ko'p sotiladigan tovarlar chiqadi" : PS.tab === 'nob' ? "Shtrix-kodsiz tovar yo'q. Mahsulotlar bo'limida shtrix-kodsiz qo'shing (non, tuxum...)" : PS.tab === 'kg' ? "Kg o'lchovli tovar yo'q" : "Mahsulot yo'q"}</div>`;
+}
+function posSearch(v) {
+  const el = $('#psres'); const q = v.trim().toLowerCase();
+  if (q.length < 2) { el.hidden = true; return; }
+  const l = PS.prods.filter((p) => p.active !== false && (`${p.name_uz} ${p.name_ru || ''}`.toLowerCase().includes(q) || (p.barcode || '').includes(q))).slice(0, 12);
+  el.innerHTML = l.length ? l.map((p) => `<button data-pid="${p.id}"><span>${esc(p.name_uz)}</span><small>qoldiq ${qf(p.stock)}</small><b>${fmt(p.price)}${p.unit === 'kg' ? ' /kg' : ''}</b></button>`).join('') : '<div class="empty-s">Topilmadi</div>';
+  el.hidden = false;
+}
+function addCart(p) {
+  if (!p) return;
+  if (p.unit === 'kg') return weigh(p);
+  const c = PS.cart.find((x) => x.product_id === p.id);
+  c ? c.qty++ : PS.cart.push({ product_id: p.id, name: p.name_uz, unit: p.unit, price: p.price, qty: 1 });
+  if (Number(p.stock) <= 0) toast(`${esc(p.name_uz)}: omborda qoldiq 0`, 'err');
+  drawCart();
+}
+function drawCart() {
+  const el = $('#cart'); if (!el) return;
+  const total = PS.cart.reduce((s, c) => s + lineSum(c.qty, c.price), 0);
+  el.innerHTML = PS.cart.length ? `<div class="ps-row th"><span>Mahsulot</span><span class="r">Narx</span><span class="r">Miqdor</span><span class="r">Summa</span><span></span></div>` + PS.cart.map((c, i) => `<div class="ps-row">
+      <span><b>${esc(c.name)}</b></span><span class="r">${fmt(c.price)}</span>
+      <span class="r">${c.unit === 'kg' ? `<button class="btn ps-kgq" data-w="${i}">${qf(c.qty)} kg</button>` : `<span class="ps-qty"><button data-d="${i}" data-v="-1">${I.minus}</button><b data-set="${i}">${qf(c.qty)}</b><button data-d="${i}" data-v="1">${I.plus}</button></span>`}</span>
+      <span class="r"><b>${fmt(lineSum(c.qty, c.price))}</b></span><span class="r"><button class="icon-btn" data-rm="${i}">${I.x}</button></span></div>`).join('')
+    : `<div class="ps-empty">${I.bag}<b>Savat bo'sh</b><span>Tovarni skanerlang, chapdan tanlang yoki nomini yozing</span></div>`;
+  $('#psum').textContent = fmt(total); $('#pcnt').textContent = PS.cart.length;
+  ['#payCash', '#payCard', '#payDebt'].forEach((s) => { $(s).disabled = !PS.cart.length; });
+  el.onclick = (e) => {
+    const d = e.target.closest('[data-d]'), rm = e.target.closest('[data-rm]'), w = e.target.closest('[data-w]'), st = e.target.closest('[data-set]');
+    if (d) { const c = PS.cart[d.dataset.d]; c.qty += Number(d.dataset.v); if (c.qty <= 0) PS.cart.splice(d.dataset.d, 1); drawCart(); }
+    if (rm) { PS.cart.splice(rm.dataset.rm, 1); drawCart(); }
+    if (w) weigh(byId.get(PS.cart[w.dataset.w].product_id) || PS.cart[w.dataset.w]);
+    if (st) { const v = Number(String(prompt('Miqdor:', PS.cart[st.dataset.set].qty) || '').replace(',', '.')); if (v > 0) { PS.cart[st.dataset.set].qty = Math.round(v); drawCart(); } }
+  };
+  const cb = $('#custBar');
+  if (cb) cb.innerHTML = PS.cust ? `<div class="ps-cust"><i class="ava sm">${esc(initials(PS.cust.name))}</i><span><b>${esc(PS.cust.name)}</b><small>Keshbek kartasi · balans ${fmt(PS.cust.balance)} so'm · ${S.settings.threshold <= total ? `<b class="pos">+${fmt(calc(total))} so'm keshbek</b>` : `${fmt(S.settings.threshold)} so'mdan keshbek`}</small></span><button class="icon-btn" id="custX">${I.x}</button></div>` : '';
+  const cx = $('#custX'); if (cx) cx.onclick = () => { PS.cust = null; drawCart(); };
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ---------- Kg: tarozi ---------- */
+function kgPick() {
+  openDrawer(`<div class="dr-h"><h2>Kg tovar</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+    <label class="search" style="width:100%">${I.search}<input id="kgq" placeholder="Nomini yozing: pomidor..." autocomplete="off"></label><div class="ps-kgl" id="kgl"></div>`);
+  const draw = () => { const q = $('#kgq').value.trim().toLowerCase(); $('#kgl').innerHTML = PS.prods.filter((p) => p.unit === 'kg' && p.active !== false && (!q || p.name_uz.toLowerCase().includes(q))).slice(0, 60).map((p) => `<button class="ps-tile kg" data-pid="${p.id}"><span>${esc(p.name_uz)}</span><b>${fmt(p.price)} /kg</b></button>`).join('') || '<div class="empty-s">Topilmadi</div>'; };
+  $('#kgq').oninput = draw; draw(); setTimeout(() => $('#kgq').focus(), 60);
+  $('#kgl').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (b) weigh(byId.get(Number(b.dataset.pid))); };
+}
+// Kiritish: 0.250 yoki 0,25 — kilogramm; 20 dan katta butun son — gramm (250 = 0.250 kg)
+function weigh(p) {
+  const cur = PS.cart.find((x) => x.product_id === p.id);
+  let s = cur ? qf(cur.qty) : '';
+  openDrawer(`<div class="dr-h"><h2>${esc(p.name_uz || p.name)}</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+    <p class="muted" style="margin:0 0 10px">${fmt(p.price)} so'm / kg</p>
+    <div class="ps-scale"><small>Tarozidagi og'irlik: 0.250 yoki 250 (gramm)</small><b id="wq">0</b><em id="ws"></em></div>
+    <div class="ps-pad">${['7','8','9','4','5','6','1','2','3','.','0','←'].map((k) => `<button data-k="${k}">${k}</button>`).join('')}</div>
+    <div class="chips">${[['0.1', '100 g'], ['0.25', '250 g'], ['0.5', '500 g'], ['1', '1 kg'], ['2', '2 kg']].map(([v, l]) => `<button data-q="${v}">${l}</button>`).join('')}<button id="bySum">Summa bo'yicha</button></div>
+    <button class="btn primary xl" id="wok" style="margin-top:14px">Savatga qo'shish <kbd>Enter</kbd></button>`);
+  const qty = () => { const t = String(s).replace(',', '.'); const v = parseFloat(t); if (!(v > 0)) return 0; return /\./.test(t) ? v : v >= 20 ? v / 1000 : v; };
+  const draw = () => { const q = qty(); $('#wq').textContent = q ? qf(q) + ' kg' : '0'; $('#ws').textContent = q ? fmt(lineSum(q, p.price)) + " so'm" : ''; };
+  const key = (k) => { if (k === '←') s = s.slice(0, -1); else if (k === '.' && s.includes('.')) return; else s += k; draw(); };
+  const ok = () => {
+    const q = Math.round(qty() * 1000) / 1000; if (!(q > 0)) return toast("Og'irlikni kiriting", 'err');
+    const i = PS.cart.findIndex((x) => x.product_id === p.id);
+    i >= 0 ? (PS.cart[i].qty = q) : PS.cart.push({ product_id: p.id, name: p.name_uz || p.name, unit: 'kg', price: p.price, qty: q });
+    document.removeEventListener('keydown', kd, true); closeDrawer(); drawCart(); $('#psq')?.focus();
+  };
+  $$('.ps-pad button', $('#drawerCard')).forEach((b) => b.onclick = () => key(b.dataset.k));
+  $$('[data-q]', $('#drawerCard')).forEach((b) => b.onclick = () => { s = b.dataset.q.includes('.') ? b.dataset.q : b.dataset.q + '.0'; draw(); });
+  $('#bySum').onclick = () => { const v = num(prompt("Mijoz necha so'mlik oladi?") || ''); if (v && p.price) { s = String(Math.round(v / p.price * 1000) / 1000); if (!s.includes('.')) s += '.0'; draw(); } };
+  $('#wok').onclick = ok;
+  const kd = (e) => {
+    if (!$('#wq')) return document.removeEventListener('keydown', kd, true);
+    if (/^\d$/.test(e.key)) { e.stopPropagation(); key(e.key); }
+    else if (e.key === '.' || e.key === ',') key('.'); else if (e.key === 'Backspace') { e.preventDefault(); key('←'); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); ok(); }
+  };
+  document.addEventListener('keydown', kd, true);
+  draw();
+}
+function openDrawer(html) { const d = $('#drawer'); $('#drawerCard').innerHTML = html; d.hidden = false; requestAnimationFrame(() => d.classList.add('open')); }
+
+/* ---------- To'lov ---------- */
+function sell(payment, extra = {}) {
+  if (!PS.cart.length) return null;
+  const items = PS.cart.map((c) => ({ product_id: c.product_id, name: c.name, qty: c.qty, price: c.price }));
+  if (items.some((i) => !(i.price > 0))) { toast("Narxi 0 bo'lgan tovar bor", 'err'); return null; }
+  const total = items.reduce((s, i) => s + lineSum(i.qty, i.price), 0);
+  const sale = { client_id: uid(), sold_at: new Date().toISOString(), items, payment, receipt: PS.receipt, customer_id: PS.cust ? PS.cust.id : null, ...extra };
+  setQ([...posQ(), sale]);
+  items.forEach((i) => { const p = byId.get(i.product_id); if (p) p.stock = Number(p.stock) - i.qty; });
+  LS.set('gm_pos_p', PS.prods);
+  const top = new Map(PS.top.map((id, i) => [id, 1000 - i])); items.forEach((i) => top.set(i.product_id, (top.get(i.product_id) || 0) + 5));
+  PS.top = [...top.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, 60); LS.set('gm_pos_top', PS.top);
+  if (PS.receipt) printReceipt({ code: sale.client_id.slice(0, 6).toUpperCase(), at: sale.sold_at, items, total, staff: S.staff.name, pay: PAY[payment], debtor: extra.debtor });
+  PS.cart = []; PS.cust = null; drawCart(); if (PS.tab === 'top') drawTiles();
+  beep(true); toast(`Sotildi: <b>${fmt(total)} so'm</b> · ${PAY[payment]}`, 'ok');
+  flushQ(); $('#psq')?.focus();
+  return sale;
+}
+const pay = (kind) => sell(kind);
+function payDebt() {
+  if (!PS.cart.length) return;
+  const total = PS.cart.reduce((s, c) => s + lineSum(c.qty, c.price), 0);
+  const names = [...new Set(LS.get('gm_pos_debts', []).filter((d) => d.dir === 'in').map((d) => d.person))].sort();
+  openDrawer(`<div class="dr-h"><h2>Qarzga yozish</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+    <div class="ps-total sm"><small>Summa</small><b>${fmt(total)}</b><em>so'm</em></div>
+    <form id="df"><label class="lbl">Mijoz ismi</label><input class="inp" id="dn" list="dnl" autocomplete="off" required value="${esc(PS.cust ? PS.cust.name : '')}"><datalist id="dnl">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+    <label class="lbl">Telefon (ixtiyoriy)</label><input class="inp" id="dp" inputmode="tel">
+    <button class="btn primary xl" style="margin-top:12px">Qarzga yozish</button></form>`);
+  setTimeout(() => $('#dn').focus(), 60);
+  $('#df').onsubmit = (e) => { e.preventDefault(); const n = $('#dn').value.replace(/\s+/g, ' ').trim(); if (!n) return; closeDrawer(); sell('debt', { debtor: n, phone: $('#dp').value.trim() }); };
+}
+document.addEventListener('keydown', (e) => {
+  if (S.page !== 'pos' || !$('#psq') || !$('#drawer').hidden) return;
+  if (e.key === 'F1') { e.preventDefault(); $('#psq').focus(); }
+  if (e.key === 'F9') { e.preventDefault(); pay('cash'); }
+  if (e.key === 'F10') { e.preventDefault(); pay('card'); }
+});
+// POS sahifasida skanerlangan kod
+async function posScan(code) {
+  const p = byBc.get(code);
+  if (p) { beep(true); return addCart(p); }
+  if (/^7070\d{12}$/.test(code)) {
+    try { const r = await api('/api/kassa/scan?code=' + code); if (r.type === 'card') { PS.cust = r.customer; beep(true); toast(`Mijoz: <b>${esc(r.customer.name)}</b> — keshbek shu chekka yoziladi`, 'ok'); drawCart(); return; } }
+    catch (e) { beep(false); return toast(esc(e.message), 'err'); }
+  }
+  if (/^55\d{16}$/.test(code)) { toast("Keshbekdan to'lash — Keshbek bo'limida", 'ok'); show('kassa'); return cbScan(code); }
+  try { const r = await api('/api/kassa/scan?code=' + code); if (r.type === 'product') { await posReload(); const pp = byId.get(r.product.id); beep(true); return addCart(pp || { ...r.product }); } } catch {}
+  beep(false);
+  if (can('products')) { toast(`Shtrix-kod <b>${code}</b> bazada yo'q — yangi mahsulot`, 'err'); productForm({ barcode: code }); }
+  else toast(`Bu tovar bazada yo'q: ${code}`, 'err');
+}
+
+/* ---------- CHEKLAR ---------- */
+function receiptsPage(m) {
+  m.innerHTML = `<header class="top"><div><h1>Cheklar</h1><p id="rsum">&nbsp;</p></div>
+    <div class="tools"><div class="seg">${[['1', 'Bugun'], ['yest', 'Kecha'], ['7', '7 kun'], ['30', '30 kun']].map(([v, l], i) => `<label><input type="radio" name="rd" value="${v}" ${i === 0 ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></header>
+    ${posQf().length ? `<section class="panel" style="margin-bottom:14px"><b class="neg">Server qabul qilmagan cheklar: ${posQf().length}</b> <button class="btn" id="retry">Qayta yuborish</button></section>` : ''}
+    <section class="panel"><div class="table ps-rt" id="rtab"><div class="sk-row"></div><div class="sk-row"></div></div></section>`;
+  const load = async () => {
+    const v = $('input[name=rd]:checked').value;
+    let items = [];
+    try { items = (await api(`/api/kassa/pos/sales?${v === 'yest' ? 'day=yest' : 'days=' + v}`)).items; } catch (e) { toast(esc(e.message), 'err'); }
+    const pend = v === '1' ? posQ().map((s) => ({ local: true, id: s.client_id, sold_at: s.sold_at, total: s.items.reduce((a, i) => a + lineSum(i.qty, i.price), 0), payment: s.payment, status: 'pending', staff: { name: S.staff.name }, debtor: s.debtor })).reverse() : [];
+    const all = [...pend, ...items];
+    const done = items.filter((x) => x.status === 'done');
+    $('#rsum').textContent = `${done.length} ta chek · ${fmt(done.reduce((s, x) => s + Number(x.total), 0))} so'm${pend.length ? ` · yuborilmagan ${pend.length}` : ''}`;
+    $('#rtab').innerHTML = all.length ? `<div class="tr th"><span>Vaqt</span><span>Chek</span><span>Kassir</span><span>To'lov</span><span class="r">Summa</span><span class="r">Holat</span></div>` + all.map((x) => `<button class="tr" ${x.local ? '' : `data-sale="${x.id}"`}><span>${dt(x.sold_at)}</span><span class="mono">${x.local ? '—' : '#' + x.id}</span><span>${esc(x.staff?.name || '—')}</span><span>${PAY[x.payment] || ''}${x.debtor ? ' · ' + esc(x.debtor) : ''}${x.users?.name ? ' · ' + esc(x.users.name) : ''}</span><span class="r"><b style="${x.status === 'canceled' ? 'text-decoration:line-through' : ''}">${fmt(x.total)}</b></span><span class="r">${x.status === 'canceled' ? '<i class="badge spend">Bekor</i>' : x.local ? '<i class="badge adjust">Yuborilmagan</i>' : '<i class="badge earn">Sotilgan</i>'}</span></button>`).join('') : '<div class="empty-s">Chek yo\'q</div>';
+  };
+  $$('input[name=rd]').forEach((r) => r.onchange = load);
+  $('#rtab').onclick = (e) => { const b = e.target.closest('[data-sale]'); if (b) openSale(Number(b.dataset.sale)); };
+  const rt = $('#retry'); if (rt) rt.onclick = () => { setQ([...posQ(), ...posQf().map(({ err, ...s }) => s)]); LS.set('gm_pos_qf', []); flushQ(); receiptsPage(m); };
+  load();
+}
+async function openSale(id) {
+  openDrawer('<div class="spin"></div>');
+  try {
+    const r = await api('/api/kassa/pos/sales/' + id); const s = r.sale;
+    const canC = s.status === 'done' && can('cancel');
+    $('#drawerCard').innerHTML = `<div class="dr-h"><h2>Chek #${s.id}</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+      <div class="ps-total sm"><small>${dt(s.sold_at)} · ${PAY[s.payment]}${s.status === 'canceled' ? ' · BEKOR QILINGAN' : ''}</small><b>${fmt(s.total)}</b><em>so'm</em></div>
+      <dl class="meta"><dt>Kassir</dt><dd>${esc(s.staff?.name || '—')}</dd>${s.users ? `<dt>Keshbek mijozi</dt><dd>${esc(s.users.name)}</dd>` : ''}${s.debtor ? `<dt>Qarzdor</dt><dd>${esc(s.debtor)}</dd>` : ''}${can('see_cost') ? `<dt>Foyda</dt><dd>${fmt(s.total - s.cost_total)} so'm</dd>` : ''}</dl>
+      <div class="feed-list">${r.items.map((x) => `<div class="frow"><span class="t"><b>${esc(x.name)}</b><small>${qf(x.qty)} × ${fmt(x.price)}</small></span><span class="a">${fmt(lineSum(x.qty, x.price))}</span></div>`).join('')}</div>
+      <div class="two" style="margin-top:14px"><button class="btn" id="rp">Chop etish</button>${canC ? `<button class="btn danger" id="rcx">Bekor qilish</button>` : ''}</div>
+      ${s.status === 'done' && !can('cancel') ? '<p class="hint">Chekni bekor qilishga ruxsatingiz yo\'q.</p>' : ''}`;
+    $('#rp').onclick = () => printReceipt({ code: '#' + s.id, at: s.sold_at, items: r.items, total: s.total, staff: s.staff?.name, pay: PAY[s.payment], canceled: s.status === 'canceled', debtor: s.debtor });
+    if (canC) $('#rcx').onclick = async () => {
+      if (!confirm('Chek bekor qilinsinmi? Tovarlar omborga qaytadi.')) return;
+      try { const x = await api(`/api/kassa/pos/sales/${s.id}/cancel`, { method: 'POST' }); toast('Chek bekor qilindi' + (x.note ? '. ' + esc(x.note) : ''), x.note ? 'err' : 'ok'); closeDrawer(); posReload(); if (S.page === 'receipts') receiptsPage($('#main')); }
+      catch (e) { toast(esc(e.message), 'err'); }
+    };
+  } catch (e) { $('#drawerCard').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- QABUL ---------- */
+function receivePage(m) {
+  const R = LS.get('gm_recv', { firm: '', rows: [] });
+  const save = () => LS.set('gm_recv', R);
+  m.innerHTML = `<header class="top"><div><h1>Tovar qabul qilish</h1><p>Yuk kelganda skanerlang, sonini va narxini yozing. «Saqlash»da qoldiq oshadi.</p></div>
+    <div class="tools"><input class="inp" id="rf" placeholder="Firma / optomchi" value="${esc(R.firm)}" style="width:240px;margin:0"><label class="search">${I.search}<input id="rq" placeholder="Skanerlang yoki nomini yozing" autocomplete="off"></label></div></header>
+    <div class="ps-res inline" id="rres"></div>
+    <section class="panel"><div id="rlist"></div></section>`;
+  const draw = () => {
+    const tot = R.rows.reduce((s, r) => s + (Number(r.qty) || 0) * (Number(r.cost) || 0), 0);
+    $('#rlist').innerHTML = R.rows.length ? `<div class="ps-in th"><span>Tovar</span><span class="r">Hozir</span><span class="r">Keldi</span>${can('see_cost') ? '<span class="r">Kelish narxi</span>' : ''}<span class="r">Sotish narxi</span><span></span></div>` + R.rows.map((r, i) => { const p = byId.get(r.product_id) || {}; return `<div class="ps-in"><span><b>${esc(r.name)}</b></span><span class="r muted">${qf(p.stock || 0)}</span>
+      <span class="r"><input class="inp" data-i="${i}" data-k="qty" inputmode="decimal" value="${esc(r.qty)}"></span>${can('see_cost') ? `<span class="r"><input class="inp" data-i="${i}" data-k="cost" inputmode="numeric" value="${esc(r.cost)}"></span>` : ''}
+      <span class="r"><input class="inp" data-i="${i}" data-k="price" inputmode="numeric" value="${esc(r.price)}"></span><span class="r"><button class="icon-btn" data-rm="${i}">${I.x}</button></span></div>`; }).join('')
+      + `<div class="ps-foot">${can('see_cost') ? `<div><small class="muted">Jami (kelish narxida)</small><b class="big">${fmt(tot)} so'm</b></div>` : '<div></div>'}<label class="ps-rc"><input type="checkbox" id="rdebt"><span>Firmaga qarzga yozilsin</span></label><button class="btn" id="rclr">Tozalash</button><button class="btn primary" id="rsave">Saqlash: omborga qo'shish</button></div>`
+      : '<div class="empty-s">Ro\'yxat bo\'sh. Kelgan tovarni skanerlang.</div>';
+    const rs = $('#rsave'); if (!rs) return;
+    rs.onclick = async () => {
+      const items = R.rows.filter((r) => Number(String(r.qty).replace(',', '.')) > 0).map((r) => ({ product_id: r.product_id, qty: String(r.qty).replace(',', '.'), cost: num(r.cost) || null, price: num(r.price) || null }));
+      if (!items.length) return toast('Miqdorlarni kiriting', 'err');
+      if (!confirm(`${items.length} xil tovar omborga qo'shilsinmi?`)) return;
+      rs.disabled = true;
+      try { const x = await api('/api/kassa/pos/receive', { method: 'POST', body: { items, firm: R.firm, debt: $('#rdebt').checked } }); toast(`${x.updated} xil tovar omborga qo'shildi`, 'ok'); R.rows = []; save(); posReload().then(draw); }
+      catch (e) { toast(esc(e.message), 'err'); rs.disabled = false; }
+    };
+    $('#rclr').onclick = () => { if (confirm("Ro'yxat tozalansinmi?")) { R.rows = []; save(); draw(); } };
+  };
+  $('#rlist').onchange = (e) => { const t = e.target; if (t.dataset.i != null) { R.rows[t.dataset.i][t.dataset.k] = t.value; save(); draw(); } };
+  $('#rlist').onclick = (e) => { const b = e.target.closest('[data-rm]'); if (b) { R.rows.splice(b.dataset.rm, 1); save(); draw(); } };
+  $('#rf').oninput = () => { R.firm = $('#rf').value; save(); };
+  const add = (p) => {
+    const r = R.rows.find((x) => x.product_id === p.id);
+    if (r) r.qty = (Number(r.qty) || 0) + (p.unit === 'kg' ? 0 : 1);
+    else R.rows.unshift({ product_id: p.id, name: p.name_uz, qty: p.unit === 'kg' ? '' : 1, cost: p.cost || '', price: p.price || '' });
+    save(); draw();
+  };
+  $('#rq').oninput = () => { const q = $('#rq').value.trim().toLowerCase(); $('#rres').innerHTML = q.length < 2 ? '' : PS.prods.filter((p) => p.name_uz.toLowerCase().includes(q)).slice(0, 10).map((p) => `<button class="chip" data-pid="${p.id}">${esc(p.name_uz)}</button>`).join(''); };
+  $('#rres').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (b) { add(byId.get(Number(b.dataset.pid))); $('#rq').value = ''; $('#rres').innerHTML = ''; } };
+  PAGE_SCAN.receive = (code) => { const p = byBc.get(code); if (p) { beep(true); add(p); } else { beep(false); if (can('products')) productForm({ barcode: code }); else toast("Bazada yo'q: " + code, 'err'); } };
+  draw();
+}
+
+/* ---------- INVENTARIZATSIYA ---------- */
+function inventoryPage(m) {
+  let INV = LS.get('gm_inv', null);
+  const save = () => LS.set('gm_inv', INV);
+  if (!INV) {
+    m.innerHTML = `<header class="top"><div><h1>Inventarizatsiya</h1><p>Tovarni skanerlab sanaysiz — dastur bazadagi va haqiqiy qoldiqni solishtiradi</p></div></header>
+      <section class="panel form" style="max-width:640px"><p>Har skanerlash <b>+1</b>. Kg tovar uchun og'irlikni yozasiz. Oxirida kamomad summasini ko'rasiz va qoldiqlar to'g'rilanadi. Sanalmagan tovarlar o'zgarmaydi.</p>
+      <p class="hint">Maslahat: do'kon yopiq paytda qiling, sanash paytida sotuv qilmang.</p><button class="btn primary xl" id="ist">Sanashni boshlash</button></section>`;
+    $('#ist').onclick = () => { INV = { start: new Date().toISOString(), c: {} }; save(); inventoryPage(m); };
+    PAGE_SCAN.inventory = null; return;
+  }
+  m.innerHTML = `<header class="top"><div><h1>Sanash</h1><p>${dt(INV.start)} dan boshlangan</p></div>
+    <div class="tools"><label class="search">${I.search}<input id="iq" placeholder="Skanerlang yoki nomini yozing" autocomplete="off"></label><button class="btn danger" id="icx">Bekor qilish</button><button class="btn primary" id="ifin">Yakunlash</button></div></header>
+    <div class="ps-res inline" id="ires"></div><div class="kpis ps-k3" id="ik"></div><section class="panel"><div id="ilist"></div></section>`;
+  const rows = () => Object.entries(INV.c).map(([id, c]) => { const p = byId.get(Number(id)) || { name_uz: '?', stock: 0, cost: 0 }; const d = Math.round((c - Number(p.stock)) * 1000) / 1000; return { id: Number(id), p, c, d, v: Math.round(d * (Number(p.cost) || 0)) }; });
+  const draw = () => {
+    const r = rows(), short = r.filter((x) => x.d < 0).reduce((s, x) => s + x.v, 0), over = r.filter((x) => x.d > 0).reduce((s, x) => s + x.v, 0);
+    $('#ik').innerHTML = `<div class="kpi"><small>Sanalgan</small><b>${r.length}<em> xil</em></b></div><div class="kpi neg"><small>Kamomad (sanalganlar bo'yicha)</small><b>${can('see_cost') ? fmt(-short) : '—'}<em> so'm</em></b></div><div class="kpi pos"><small>Ortiqcha</small><b>${can('see_cost') ? fmt(over) : '—'}<em> so'm</em></b></div>`;
+    $('#ilist').innerHTML = r.length ? `<div class="ps-in th"><span>Tovar</span><span class="r">Bazada</span><span class="r">Sanaldi</span><span class="r">Farq</span><span class="r">Summa</span><span></span></div>` + r.sort((a, b) => a.v - b.v).map((x) => `<div class="ps-in"><span><b>${esc(x.p.name_uz)}</b></span><span class="r">${qf(x.p.stock)}</span><span class="r"><input class="inp" data-id="${x.id}" inputmode="decimal" value="${qf(x.c)}"></span><span class="r">${x.d === 0 ? '<i class="badge earn">0</i>' : `<i class="badge ${x.d < 0 ? 'spend' : 'earn'}">${x.d > 0 ? '+' : ''}${qf(x.d)}</i>`}</span><span class="r">${can('see_cost') ? fmt(x.v) : '—'}</span><span class="r"><button class="icon-btn" data-rm="${x.id}">${I.x}</button></span></div>`).join('') : '<div class="empty-s">Hali hech narsa sanalmadi. Tovarni skanerlang.</div>';
+  };
+  const add = (p) => {
+    if (p.unit === 'kg') { const v = Number(String(prompt(`${p.name_uz}: necha kg?`, INV.c[p.id] ?? '') || '').replace(',', '.')); if (!(v >= 0)) return; INV.c[p.id] = v; }
+    else INV.c[p.id] = (INV.c[p.id] || 0) + 1;
+    save(); draw();
+  };
+  $('#ilist').onchange = (e) => { const t = e.target; if (t.dataset.id) { const v = Number(String(t.value).replace(',', '.')); if (v >= 0) INV.c[t.dataset.id] = v; save(); draw(); } };
+  $('#ilist').onclick = (e) => { const b = e.target.closest('[data-rm]'); if (b) { delete INV.c[b.dataset.rm]; save(); draw(); } };
+  $('#iq').oninput = () => { const q = $('#iq').value.trim().toLowerCase(); $('#ires').innerHTML = q.length < 2 ? '' : PS.prods.filter((p) => p.name_uz.toLowerCase().includes(q)).slice(0, 10).map((p) => `<button class="chip" data-pid="${p.id}">${esc(p.name_uz)}</button>`).join(''); };
+  $('#ires').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (b) { add(byId.get(Number(b.dataset.pid))); $('#iq').value = ''; $('#ires').innerHTML = ''; } };
+  $('#icx').onclick = () => { if (confirm('Sanash bekor qilinsinmi?')) { LS.set('gm_inv', null); inventoryPage(m); } };
+  $('#ifin').onclick = async () => {
+    const items = Object.entries(INV.c).map(([id, c]) => ({ product_id: Number(id), counted: c }));
+    if (!items.length) return toast('Hech narsa sanalmagan', 'err');
+    if (!confirm(`${items.length} xil tovarning qoldig'i haqiqiy songa to'g'rilanadi. Davom etilsinmi?`)) return;
+    try {
+      const r = await api('/api/kassa/pos/count', { method: 'POST', body: { items } });
+      const short = r.items.filter((x) => x.diff < 0).reduce((s, x) => s + Number(x.value), 0);
+      LS.set('gm_inv', null); await posReload();
+      m.innerHTML = `<header class="top"><div><h1>Inventarizatsiya yakunlandi</h1><p>${r.items.length} xil tovar · ${r.items.filter((x) => Number(x.diff) !== 0).length} tasida farq bor</p></div></header>
+        <div class="kpis ps-k3"><div class="kpi neg"><small>Kamomad</small><b>${can('see_cost') ? fmt(-short) : '—'}<em> so'm</em></b></div></div>
+        <section class="panel"><div class="ps-in th"><span>Tovar</span><span class="r">Bazada edi</span><span class="r">Sanaldi</span><span class="r">Farq</span><span class="r">Summa</span><span></span></div>${r.items.filter((x) => Number(x.diff) !== 0).map((x) => `<div class="ps-in"><span><b>${esc(x.name)}</b></span><span class="r">${qf(x.was)}</span><span class="r">${qf(x.counted)}</span><span class="r">${qf(x.diff)}</span><span class="r">${can('see_cost') ? fmt(x.value) : '—'}</span><span></span></div>`).join('') || '<div class="empty-s">Hammasi to\'g\'ri chiqdi</div>'}</section>
+        <button class="btn" onclick="this.closest('.main')" id="again" style="margin-top:14px">Yangi sanash</button>`;
+      $('#again').onclick = () => inventoryPage(m);
+    } catch (e) { toast(esc(e.message), 'err'); }
+  };
+  PAGE_SCAN.inventory = (code) => { const p = byBc.get(code); if (p) { beep(true); add(p); } else { beep(false); toast("Bazada yo'q: " + code, 'err'); } };
+  draw();
+}
+
+/* ---------- QARZLAR ---------- */
+async function debtsPage(m) {
+  m.innerHTML = `<header class="top"><div><h1>Qarzlar</h1><p id="dsum">&nbsp;</p></div>
+    <div class="tools"><label class="search">${I.search}<input id="dq" placeholder="Ism bo'yicha" autocomplete="off"></label>${can('debts') ? `<button class="btn primary" id="dadd">${I.plus} Yangi yozuv</button>` : ''}</div></header>
+    <div class="sgrid"><section class="panel"><div class="panel-h"><h2>Mijozlar menga qarzdor</h2><b id="din"></b></div><div id="dlin"></div></section>
+    <section class="panel"><div class="panel-h"><h2>Men optomchilarga qarzdorman</h2><b id="dout"></b></div><div id="dlout"></div></section></div>`;
+  let rows = LS.get('gm_pos_debts', []);
+  try { rows = (await api('/api/kassa/pos/debts')).items; LS.set('gm_pos_debts', rows); } catch (e) { toast(esc(e.message), 'err'); }
+  const people = () => { const mp = new Map(); rows.forEach((r) => { const k = r.dir + '|' + r.person.trim().toLowerCase(); const p = mp.get(k) || { name: r.person, dir: r.dir, phone: r.phone, bal: 0, last: r.created_at }; p.bal += (r.kind === 'pay' ? -1 : 1) * Number(r.amount); if (!p.phone && r.phone) p.phone = r.phone; mp.set(k, p); }); return [...mp.values()].filter((p) => Math.round(p.bal) !== 0); };
+  const draw = () => {
+    const q = $('#dq').value.trim().toLowerCase(); const all = people();
+    for (const dir of ['in', 'out']) {
+      const l = all.filter((p) => p.dir === dir && (!q || p.name.toLowerCase().includes(q))).sort((a, b) => b.bal - a.bal);
+      $('#d' + dir).textContent = fmt(l.reduce((s, p) => s + p.bal, 0)) + " so'm";
+      $('#dl' + dir).innerHTML = l.length ? l.map((p) => `<div class="frow"><span class="t"><b>${esc(p.name)}</b><small>${esc(p.phone || '')} · ${dt(p.last)}</small></span><span class="a"><b>${fmt(p.bal)}</b>${can('debts') ? `<button class="btn" data-pay="${esc(p.name)}" data-dir="${dir}" style="height:36px;margin-top:4px">${dir === 'in' ? 'Qaytardi' : 'Qaytardim'}</button>` : ''}</span></div>`).join('') : '<div class="empty-s">Yo\'q</div>';
+    }
+  };
+  $('#dq').oninput = draw;
+  const form = (v) => {
+    openDrawer(`<div class="dr-h"><h2>${v.kind === 'pay' ? (v.dir === 'in' ? 'Qarz qaytarildi' : 'Qarzni qaytardim') : 'Yangi qarz'}</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+      <form id="dfm">${v.kind === 'pay' ? `<p><b>${esc(v.person)}</b></p>` : `<div class="seg" style="margin-bottom:12px"><label><input type="radio" name="dd" value="in" checked><span>Mijoz menga qarz</span></label><label><input type="radio" name="dd" value="out"><span>Men optomchiga qarz</span></label></div>
+      <label class="lbl">Ism</label><input class="inp" id="dpn" required><label class="lbl">Telefon</label><input class="inp" id="dph">`}
+      <label class="lbl">Summa</label><div class="money sm"><input id="dam" inputmode="numeric" required><span>so'm</span></div>
+      <label class="lbl">Izoh</label><input class="inp" id="dnt"><button class="btn primary xl">Saqlash</button></form>`);
+    moneyInput($('#dam'));
+    $('#dfm').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = v.kind === 'pay' ? { person: v.person, dir: v.dir, kind: 'pay' } : { person: $('#dpn').value, phone: $('#dph').value, dir: $('input[name=dd]:checked').value, kind: 'debt' };
+      body.amount = num($('#dam').value); body.note = $('#dnt').value;
+      try { await api('/api/kassa/pos/debts', { method: 'POST', body }); toast('Saqlandi', 'ok'); closeDrawer(); debtsPage(m); } catch (err) { toast(esc(err.message), 'err'); }
+    };
+  };
+  m.onclick = (e) => { const b = e.target.closest('[data-pay]'); if (b) form({ kind: 'pay', person: b.dataset.pay, dir: b.dataset.dir }); };
+  const da = $('#dadd'); if (da) da.onclick = () => form({ kind: 'debt' });
+  draw();
+}
+
+/* ---------- HISOBOT ---------- */
+async function reportPage(m) {
+  m.innerHTML = `<header class="top"><div><h1>Hisobot</h1><p>Sotuv, foyda va ombor</p></div><div class="tools"><div class="seg">${[['1', 'Bugun'], ['7', '7 kun'], ['30', '30 kun']].map(([v, l], i) => `<label><input type="radio" name="rp" value="${v}" ${i === 0 ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></header><div id="rep"><div class="spin"></div></div>`;
+  const load = async () => {
+    try {
+      const r = await api('/api/kassa/pos/report?days=' + $('input[name=rp]:checked').value);
+      const max = Math.max(1, ...r.days.map((d) => d.sum));
+      $('#rep').innerHTML = `<div class="kpis">
+        <div class="kpi"><small>Savdo</small><b>${fmt(r.total)}<em> so'm</em></b></div>
+        <div class="kpi pos"><small>Foyda</small><b>${r.profit == null ? '—' : fmt(r.profit)}<em> ${r.profit != null && r.total ? Math.round(r.profit / r.total * 100) + '%' : ''}</em></b></div>
+        <div class="kpi"><small>Cheklar</small><b>${r.count}<em> · o'rtacha ${fmt(r.count ? r.total / r.count : 0)}</em></b></div>
+        <div class="kpi"><small>Naqd / Karta / Qarz</small><b style="font-size:17px">${fmt(r.pay.cash)} / ${fmt(r.pay.card)} / ${fmt(r.pay.debt)}</b></div>
+        <div class="kpi"><small>Ombordagi tovar (kelish narxida)</small><b>${r.stock_value == null ? '—' : fmt(r.stock_value)}<em> so'm</em></b></div></div>
+        ${r.no_cost ? `<p class="hint">${r.no_cost} ta mahsulotda kelish narxi yozilmagan — foyda to'liq hisoblanmaydi.</p>` : ''}
+        <div class="sgrid">
+          <section class="panel"><h2>Eng ko'p pul keltirgan tovarlar</h2><div class="ps-in th"><span>Tovar</span><span class="r">Soni</span><span class="r">Savdo</span><span class="r">Foyda</span><span></span><span></span></div>${r.top.map((x) => `<div class="ps-in"><span>${esc(x.name)}</span><span class="r">${qf(x.qty)}</span><span class="r"><b>${fmt(x.sum)}</b></span><span class="r">${x.profit == null ? '—' : fmt(x.profit)}</span><span></span><span></span></div>`).join('') || '<div class="empty-s">Sotuv yo\'q</div>'}</section>
+          <section class="panel"><h2>Kunlar</h2><div class="ps-bars">${r.days.map((d) => `<div><span>${d.day.slice(5)}</span><i style="width:${Math.round(d.sum / max * 100)}%"></i><b>${fmt(d.sum)}</b></div>`).join('') || '<div class="empty-s">—</div>'}</div>
+            <h2 style="margin-top:18px">Kassirlar</h2>${r.staff.map((s) => `<div class="frow"><span class="t"><b>${esc(s.name)}</b><small>${s.n} ta chek</small></span><span class="a">${fmt(s.sum)}</span></div>`).join('')}
+            <h2 style="margin-top:18px">Kam qolgan tovarlar</h2>${r.low.map((x) => `<div class="frow"><span class="t"><b>${esc(x.name)}</b></span><span class="a ${x.stock <= 0 ? 'neg' : ''}">${qf(x.stock)} ${x.unit}</span></div>`).join('') || '<div class="empty-s">Yo\'q</div>'}</section></div>`;
+    } catch (e) { $('#rep').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+  $$('input[name=rp]').forEach((x) => x.onchange = load);
+  load();
+}
+
+/* ---------- XODIMLAR ---------- */
+async function staffPage(m) {
+  m.innerHTML = `<header class="top"><div><h1>Xodimlar</h1><p>Har bir xodim o'z PIN kodi bilan kiradi. Ruxsatlarni shu yerda yoqasiz.</p></div><div class="tools"><button class="btn primary" id="sadd">${I.plus} Yangi xodim</button></div></header><section class="panel"><div class="table" id="stab"><div class="spin"></div></div></section>`;
+  let r;
+  try { r = await api('/api/kassa/staff/all'); } catch (e) { $('#stab').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  $('#stab').innerHTML = r.items.map((s) => `<button class="tr ps-st ${s.active ? '' : 'off'}" data-st="${s.id}"><span class="who"><i class="ava sm">${esc(initials(s.name))}</i><b>${esc(s.name)}</b></span><span>${s.role === 'owner' ? 'Egasi — hamma ruxsat' : Object.keys(s.perms).filter((k) => s.perms[k]).map((k) => r.perms[k]).join(', ') || 'Faqat sotish'}</span><span class="r">${s.active ? '<i class="badge earn">Faol</i>' : '<i class="badge spend">O\'chirilgan</i>'}</span></button>`).join('');
+  const form = (s) => {
+    const v = s || { name: '', role: 'cashier', perms: { cashback: true, debts: true }, active: true };
+    openDrawer(`<div class="dr-h"><h2>${s ? esc(s.name) : 'Yangi xodim'}</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+      <form id="sf"><label class="lbl">Ism</label><input class="inp" id="sn" required maxlength="40" value="${esc(v.name)}">
+      <label class="lbl">${s ? 'Yangi PIN (o\'zgartirmasangiz bo\'sh qoldiring)' : 'PIN kod (4–6 raqam)'}</label><input class="inp" id="sp" inputmode="numeric" type="password" maxlength="6" ${s ? '' : 'required'}>
+      <label class="lbl">Lavozim</label><div class="seg" style="margin-bottom:12px"><label><input type="radio" name="sr" value="cashier" ${v.role !== 'owner' ? 'checked' : ''}><span>Kassir</span></label><label><input type="radio" name="sr" value="owner" ${v.role === 'owner' ? 'checked' : ''}><span>Egasi</span></label></div>
+      <div id="sperm"><label class="lbl">Ruxsatlar (sotish hammaga ochiq)</label><div class="checks col">${Object.entries(r.perms).map(([k, l]) => `<label><input type="checkbox" name="pm" value="${k}" ${v.perms[k] ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></div>
+      ${s ? `<div class="checks"><label><input type="checkbox" id="sa" ${v.active ? 'checked' : ''}><span>Faol (kira oladi)</span></label></div>` : ''}
+      <button class="btn primary xl" style="margin-top:12px">Saqlash</button></form>`);
+    const tog = () => { $('#sperm').hidden = $('input[name=sr]:checked').value === 'owner'; }; $$('input[name=sr]').forEach((x) => x.onchange = tog); tog();
+    $('#sf').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = { name: $('#sn').value, role: $('input[name=sr]:checked').value, perms: Object.fromEntries($$('input[name=pm]:checked').map((x) => [x.value, true])) };
+      if ($('#sp').value) body.pin = $('#sp').value;
+      if (s) body.active = $('#sa').checked;
+      try { await api(s ? '/api/kassa/staff/' + s.id : '/api/kassa/staff', { method: s ? 'PATCH' : 'POST', body }); toast('Saqlandi', 'ok'); closeDrawer(); staffPage(m); } catch (err) { toast(esc(err.message), 'err'); }
+    };
+  };
+  $('#sadd').onclick = () => form(null);
+  $('#stab').onclick = (e) => { const b = e.target.closest('[data-st]'); if (b) form(r.items.find((x) => x.id === Number(b.dataset.st))); };
+}
+
+/* ---------- Kassa sozlamalari (printer) ---------- */
+function posSettingsPanel() {
+  const st = PSET();
+  return `<section class="panel form"><h2>Chek printeri</h2>
+    <label class="lbl">Do'kon nomi (chekda)</label><input class="inp" id="pshop" value="${esc(st.shop)}">
+    <label class="lbl">Qog'oz kengligi</label><div class="seg" style="margin-bottom:12px"><label><input type="radio" name="ppw" value="80" ${st.pw != 58 ? 'checked' : ''}><span>80 mm</span></label><label><input type="radio" name="ppw" value="58" ${st.pw == 58 ? 'checked' : ''}><span>58 mm</span></label></div>
+    <label class="lbl">Chek pastidagi yozuv</label><input class="inp" id="pfoot" value="${esc(st.foot)}">
+    <div class="two"><button class="btn primary" id="psv">Saqlash</button><button class="btn" id="ptest">Sinov chek</button></div>
+    <p class="hint">Chek oynasiz chiqishi uchun Chrome'ni <span class="mono">--kiosk-printing</span> bilan oching (README'da yo'riqnoma).</p></section>`;
+}
+function bindPosSettings() {
+  const save = () => { LS.set('gm_pos_set', { shop: $('#pshop').value, pw: Number($('input[name=ppw]:checked').value), foot: $('#pfoot').value }); };
+  $('#psv').onclick = () => { save(); toast('Saqlandi', 'ok'); };
+  $('#ptest').onclick = () => { save(); printReceipt({ code: 'TEST', at: new Date(), items: [{ name: 'Sinov tovar', qty: 1, price: 1000 }], total: 1000, staff: S.staff?.name }); };
+}
+
+/* ---------- Skaner: qaysi sahifada bo'lsa, o'shanga ---------- */
+const PAGE_SCAN = {};
+function onScan(code) {
+  if (!S.staff) return;
+  if (S.page === 'pos') return posScan(code);
+  if (PAGE_SCAN[S.page]) return PAGE_SCAN[S.page](code);
+  return cbScan(code);
+}
+
 /* ---------- Avtomatik yangilanish ---------- */
 setInterval(async () => {
   try {
     const r = await fetch('/api/version', { cache: 'no-store' }).then((x) => x.json());
-    if (r.version && r.version !== window.APP_VERSION && !S.current && !S.busy) location.reload();
+    if (r.version && r.version !== window.APP_VERSION && !S.current && !S.busy && !PS.cart.length) location.reload();
   } catch {}
 }, 30000);
 
@@ -567,9 +1141,12 @@ setInterval(async () => {
 async function start() {
   if (!S.token) return loginScreen();
   try {
+    S.staffTok = localStorage.getItem(STAFF_KEY) || '';
     const r = await api('/api/kassa/me');
     S.settings = r.settings;
-    shell(); show('kassa');
+    if (!r.staff) return staffScreen();
+    S.staff = (await api('/api/kassa/staff/me')).staff;
+    enter();
   } catch (e) { if (S.token) { $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Xatolik</h1><p>${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Qayta urinish</button></div></div>`; } }
 }
 start();

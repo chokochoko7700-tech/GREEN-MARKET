@@ -16,3 +16,15 @@ Do'konning o'z keshbek kartasi: Telegram bot + mijoz mini ilovasi + kassa paneli
 
 ## Muhit o'zgaruvchilari (Render)
 `BOT_TOKEN`, `ADMIN_BOT_TOKEN`, `ADMIN_IDS`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`.
+
+## Kassa (POS) — sotuv va ombor
+`/kassa` endi to'liq kassa dasturi (YesPOS / Billz kabi). Kompyuter bir marta admin bot orqali tasdiqlanadi, keyin har bir xodim **o'z PIN kodi** bilan kiradi.
+- **Sotuv**: USB skaner, «Ko'p sotiladi» / «Shtrixsiz» (non, tuxum) / «Kg tovar» tugmalari, nom bo'yicha qidiruv. Kg tovar: og'irlik `0.250` yoki `250` (gramm) yoziladi, summa o'zi chiqadi.
+  To'lov: **Naqd (F9)**, **Karta (F10)**, **Qarzga**. «Chek chiqarilsin» belgisi — chek printerdan chiqadi yoki chiqmaydi.
+  Keshbek kartasi skanerlansa — shu chekka keshbek avtomatik yoziladi.
+- **Cheklar**: kun/hafta, qayta chop etish, bekor qilish (tovar omborga qaytadi, keshbek qaytarib olinadi).
+- **Mahsulotlar**: skanerlab qo'shish (nom internetdan topiladi), kelish narxi, ustama tugmalari, qoldiq.
+- **Qabul**, **Inventarizatsiya** (kamomad summasi), **Qarzlar**, **Hisobot** (savdo, foyda, kassirlar, kam qolgan tovarlar), **Xodimlar** (PIN va ruxsatlar).
+- Internet uzilsa ham sotuv davom etadi: cheklar kompyuterda saqlanib, keyin o'zi yuboriladi.
+- Chek oynasiz chiqishi uchun Chrome yorlig'iga: `--kiosk-printing --app=<sayt>/kassa`
+- Baza: `supabase/pos.sql`.
