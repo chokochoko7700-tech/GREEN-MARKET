@@ -125,7 +125,7 @@ async function catalog(force) {
   catCache = { at: Date.now(), data: { categories, products: products.map(({ barcode, ...x }) => x) } };
   return catCache.data;
 }
-const PRODUCT_KEYS = ['category_id', 'name_uz', 'name_ru', 'desc_uz', 'desc_ru', 'image', 'unit', 'price', 'old_price', 'in_stock', 'popular', 'sort', 'barcode', 'active', 'cost', 'stock'];
+const PRODUCT_KEYS = ['category_id', 'name_uz', 'name_ru', 'desc_uz', 'desc_ru', 'image', 'unit', 'price', 'old_price', 'in_stock', 'popular', 'sort', 'barcode', 'active', 'cost', 'stock', 'supplier'];
 function productPatch(b) {
   const out = {};
   for (const k of PRODUCT_KEYS) if (b[k] !== undefined) out[k] = b[k];
@@ -136,6 +136,7 @@ function productPatch(b) {
   if (out.unit !== undefined) out.unit = out.unit === 'kg' ? 'kg' : 'dona';
   if (out.category_id !== undefined) out.category_id = Number(out.category_id) || null;
   if (out.barcode !== undefined) out.barcode = String(out.barcode || '').replace(/\D/g, '').slice(0, 20) || null;
+  if (out.supplier !== undefined) out.supplier = String(out.supplier || '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
   if (out.cost !== undefined) { out.cost = Math.round(Number(out.cost) || 0); if (!(out.cost >= 0 && out.cost < 1e9)) throw err(400, 'Kelish narxi noto\'g\'ri'); }
   if (out.stock !== undefined) { out.stock = Math.round(Number(String(out.stock).replace(',', '.')) * 1000) / 1000; if (!Number.isFinite(out.stock)) throw err(400, 'Qoldiq noto\'g\'ri'); }
   for (const k of ['in_stock', 'popular', 'active']) if (out[k] !== undefined) out[k] = Boolean(out[k]);

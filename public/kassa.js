@@ -412,12 +412,14 @@ function products(m) {
   m.innerHTML = `<header class="top"><div><h1>Mahsulotlar</h1><p id="pCount">&nbsp;</p></div>
     <div class="tools"><label class="search">${I.search}<input id="pq" placeholder="Nom yoki shtrix-kod (skanerlang)" autocomplete="off"></label>
     <div class="seg"><label><input type="radio" name="pf" value="" checked><span>Hammasi</span></label><label><input type="radio" name="pf" value="low"><span>Kam qolgan</span></label><label><input type="radio" name="pf" value="kg"><span>Kg</span></label></div>
+    <select id="psf" class="inp"><option value="">Barcha yetkazuvchilar</option>${suppliers().map((x) => `<option>${esc(x)}</option>`).join('')}</select>
     ${can('products') ? `<button class="btn primary" id="pAdd">${I.plus} Yangi mahsulot</button>` : ''}</div></header>
     <section class="panel"><div class="table ps-pt" id="ptable"><div class="sk-row"></div><div class="sk-row"></div></div></section>`;
   const draw = () => {
     const q = $('#pq').value.trim().toLowerCase(), f = $('input[name=pf]:checked').value;
     let list = PS.prods.filter((p) => !q || `${p.name_uz} ${p.barcode || ''}`.toLowerCase().includes(q));
     if (f === 'low') list = list.filter((p) => Number(p.stock) <= 3); if (f === 'kg') list = list.filter((p) => p.unit === 'kg');
+    const sf = $('#psf').value; if (sf) list = list.filter((p) => (p.supplier || '') === sf);
     list.sort((a, b) => (b.active !== false) - (a.active !== false) || a.name_uz.localeCompare(b.name_uz));
     $('#pCount').textContent = `${PS.prods.length} ta mahsulot · ${PS.prods.filter((p) => Number(p.stock) <= 3).length} tasi kam qolgan`;
     const sc = can('see_cost');
@@ -426,11 +428,11 @@ function products(m) {
       : `<div class="empty-s">${PS.prods.length ? 'Topilmadi' : "Hali mahsulot yo'q. «Yangi mahsulot» ni bosing yoki tovarni skanerlang"}</div>`;
   };
   let t; $('#pq').oninput = () => { clearTimeout(t); t = setTimeout(draw, 120); };
-  $$('input[name=pf]').forEach((r) => r.onchange = draw);
+  $$('input[name=pf]').forEach((r) => r.onchange = draw); $('#psf').onchange = draw;
   if ($('#pAdd')) $('#pAdd').onclick = () => productForm({});
   $('#ptable').onclick = (e) => { const b = e.target.closest('[data-prod]'); if (b && can('products')) productForm(byId.get(Number(b.dataset.prod))); };
   PAGE_SCAN.products = (code) => { const p = byBc.get(code); beep(Boolean(p)); if (!can('products')) return p ? toast(esc(p.name_uz) + ' · ' + fmt(p.price), 'ok') : toast("Bazada yo'q: " + code, 'err'); productForm(p || { barcode: code }); };
-  draw(); posReload().then(() => { if (S.page === 'products') draw(); });
+  window.__drawProd = draw; draw(); posReload();
 }
 
 async function productForm(p) {
@@ -449,7 +451,8 @@ async function productForm(p) {
         <div class="ps-marg" id="pmg"><small>Marja</small><b>—</b><em></em></div>` : ''}
         <div><label class="lbl">Sotish narxi</label><div class="money sm"><input id="ppr" inputmode="numeric" placeholder="0" value="${v.price ? fmt(v.price) : ''}"><span>so'm</span></div></div>
       </div>
-      <label class="lbl">Ombordagi qoldiq</label><input class="inp" id="pstk" inputmode="decimal" value="${v.stock != null && v.stock !== '' ? Number(v.stock) : ''}" placeholder="0">
+      <div class="two"><div><label class="lbl">Yetkazib beruvchi</label><input class="inp" id="psup" list="psupl" autocomplete="off" placeholder="Masalan: Coca-Cola agent" value="${esc(v.supplier || '')}" style="width:100%"><datalist id="psupl">${suppliers().map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      <div><label class="lbl">Ombordagi qoldiq</label><input class="inp" id="pstk" inputmode="decimal" value="${v.stock != null && v.stock !== '' ? Number(v.stock) : ''}" placeholder="0" style="width:100%"></div></div>
       ${isNew ? '' : `<div class="checks"><label><input type="checkbox" id="pact" ${v.active !== false ? 'checked' : ''}><span>Sotuvda (o'chirsangiz kassada chiqmaydi)</span></label></div>`}
       <button class="btn primary xl" id="psave" style="margin-top:14px">${isNew ? "Qo'shish" : 'Saqlash'}</button>
       ${isNew ? '' : `<button class="btn" type="button" id="plbl" style="width:100%;margin-top:10px">${I.tool} Narx yorlig'i chiqarish</button>`}
@@ -461,7 +464,7 @@ async function productForm(p) {
     el.className = 'ps-marg';
     if (!c || !pr) { el.innerHTML = '<small>Marja</small><b>—</b><em></em>'; return; }
     const d = pr - c; el.classList.add(d > 0 ? 'good' : d < 0 ? 'bad' : 'zero');
-    el.innerHTML = `<small>Marja</small><b>${d > 0 ? '+' : d < 0 ? '−' : ''}${fmt(Math.abs(d))}</b><em>${Math.round(d / pr * 100)}% · ustama ${Math.round(d / c * 100)}%</em>`;
+    el.innerHTML = `<small>Marja</small><b>${d > 0 ? '+' : d < 0 ? '−' : ''}${fmt(Math.abs(d))}</b><em>so'm</em>`;
   };
   moneyInput($('#ppr'), mg); if ($('#pcost')) moneyInput($('#pcost'), mg); mg();
   if (isNew && v.barcode && !v.name_uz) fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(v.barcode)}.json?fields=product_name,brands`).then((x) => x.json()).then((j) => { const n = j && j.status === 1 && j.product && (j.product.product_name || '').trim(); if (n && !$('#pnu').value) { $('#pnu').value = [j.product.brands ? j.product.brands.split(',')[0].trim() : '', n].filter(Boolean).join(' '); toast('Nomi topildi: ' + esc($('#pnu').value), 'ok'); } }).catch(() => {});
@@ -470,7 +473,7 @@ async function productForm(p) {
   $('#pf').onsubmit = async (e) => {
     e.preventDefault();
     const body = {
-      name_uz: $('#pnu').value, price: num($('#ppr').value), unit: $('input[name=pu]:checked', card).value, barcode: $('#pbc').value,
+      name_uz: $('#pnu').value, price: num($('#ppr').value), unit: $('input[name=pu]:checked', card).value, barcode: $('#pbc').value, supplier: $('#psup').value,
       stock: $('#pstk').value === '' ? undefined : Number(String($('#pstk').value).replace(',', '.')) || 0,
     };
     if ($('#pcost')) body.cost = num($('#pcost').value);
@@ -482,7 +485,7 @@ async function productForm(p) {
     try {
       await api(isNew ? '/api/kassa/products' : '/api/kassa/products/' + p.id, { method: isNew ? 'POST' : 'PATCH', body });
       toast(isNew ? "Mahsulot qo'shildi" : 'Saqlandi', 'ok'); beep(true); closeDrawer();
-      PRODS = null; await posReload(); if (S.page === 'products') products($('#main'));
+      PRODS = null; await posReload(true); if (S.page === 'products') products($('#main'));
       if (S.page === 'pos' && isNew && body.barcode) { const np = byBc.get(body.barcode.replace(/\D/g, '')); if (np) addCart(np); }
     } catch (err) { toast(esc(err.message), 'err'); $('#psave').disabled = false; }
   };
@@ -583,7 +586,16 @@ const PSET = () => ({ pw: 80, foot: 'Xaridingiz uchun rahmat!', shop: 'Green Mar
 let byId = new Map(), byBc = new Map();
 function indexProds() { byId = new Map(PS.prods.map((p) => [p.id, p])); byBc = new Map(PS.prods.filter((p) => p.barcode).map((p) => [p.barcode, p])); }
 indexProds();
-async function posReload() {
+const suppliers = () => [...new Set(PS.prods.map((p) => (p.supplier || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+let loadedAt = 0, reloading = null;
+// Ma'lumot keshdan darhol chiqadi, serverdan yangilash fonda; 60 soniyada bir martadan ko'p emas (force bo'lmasa)
+async function posReload(force) {
+  if (!force && Date.now() - loadedAt < 60000) return;
+  if (reloading) return reloading;
+  reloading = posReloadNow().finally(() => { reloading = null; loadedAt = Date.now(); });
+  return reloading;
+}
+async function posReloadNow() {
   try {
     const r = await api('/api/kassa/pos/products');
     PS.prods = r.items; LS.set('gm_pos_p', PS.prods); indexProds();
@@ -592,7 +604,9 @@ async function posReload() {
   } catch {}
   try { const t = await api('/api/kassa/pos/top'); if (t.items.length) { PS.top = t.items.map((x) => x.id); LS.set('gm_pos_top', PS.top); } } catch {}
   if (S.page === 'pos') { drawTiles(); }
+  if (S.page === 'products' && window.__drawProd) window.__drawProd();
 }
+setInterval(() => { if (S.staffTok) posReload(); }, 120000);
 
 /* ---------- Oflayn navbat ---------- */
 const posQ = () => LS.get('gm_pos_q', []);
@@ -615,12 +629,17 @@ async function flushQ() {
       setQ(posQ().slice(1)); sent++;
     }
   } finally { flushing = false; updQ(); }
-  if (sent) posReload();
+  if (sent) posReload(true);
 }
 setInterval(flushQ, 20000);
 addEventListener('online', flushQ);
 
 /* ---------- Chek chop etish ---------- */
+// Telegram ichidagi brauzer va ba'zi telefon brauzerlari chop etishni qo'llamaydi — kassirga aniq aytamiz
+function doPrint() {
+  if (window.TelegramWebviewProxy || window.Telegram || /Telegram/i.test(navigator.userAgent)) return toast("Chek chiqmaydi: kassa Telegram ichida ochilgan. Kompyuterda Chrome'da oching", 'err');
+  try { window.print(); } catch { toast("Bu brauzer chop etishni qo'llamaydi — Chrome'da oching", 'err'); }
+}
 function printReceipt(r) {
   const st = PSET(); let el = $('#rcpt');
   if (!el) { el = document.createElement('div'); el.id = 'rcpt'; document.body.appendChild(el); }
@@ -633,7 +652,7 @@ function printReceipt(r) {
   el.style.cssText = `width:${st.pw == 58 ? 48 : 72}mm`;
   let pg = $('#pgsz'); if (!pg) { pg = document.createElement('style'); pg.id = 'pgsz'; document.head.appendChild(pg); }
   pg.textContent = `@page{size:${st.pw == 58 ? 58 : 80}mm ${mm}mm;margin:0}`;
-  setTimeout(() => window.print(), 60);
+  setTimeout(doPrint, 60);
 }
 const PAY = { cash: 'Naqd', card: 'Plastik karta', qr: 'QR (Paynet)', debt: 'Nasiya', mixed: "Bo'lib" };
 // Chekdagi to'lov: "QR 30 000 + Naqd 17 300"
@@ -695,7 +714,7 @@ function ownerSetup() {
 }
 function lockStaff() { S.staffTok = ''; S.staff = null; localStorage.removeItem(STAFF_KEY); staffScreen(); }
 async function enter() {
-  shell(); updQ(); show('pos'); posReload(); flushQ();
+  shell(); updQ(); show('pos'); posReload(true); flushQ();
 }
 
 /* ---------- SOTUV ---------- */
@@ -937,6 +956,7 @@ async function posScan(code) {
 }
 
 /* ---------- CHEKLAR ---------- */
+const RCACHE = {};
 function receiptsPage(m) {
   m.innerHTML = `<header class="top"><div><h1>Cheklar</h1><p id="rsum">&nbsp;</p></div>
     <div class="tools"><div class="seg">${[['1', 'Bugun'], ['yest', 'Kecha'], ['7', '7 kun'], ['30', '30 kun']].map(([v, l], i) => `<label><input type="radio" name="rd" value="${v}" ${i === 0 ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></header>
@@ -944,15 +964,20 @@ function receiptsPage(m) {
     <section class="panel"><div class="table ps-rt" id="rtab"><div class="sk-row"></div><div class="sk-row"></div></div></section>`;
   const load = async () => {
     const v = $('input[name=rd]:checked').value;
-    let items = [];
-    try { items = (await api(`/api/kassa/pos/sales?${v === 'yest' ? 'day=yest' : 'days=' + v}`)).items; } catch (e) { toast(esc(e.message), 'err'); }
+    if (RCACHE[v]) render(v, RCACHE[v]);
+    let items = RCACHE[v] || [];
+    try { items = (await api(`/api/kassa/pos/sales?${v === 'yest' ? 'day=yest' : 'days=' + v}`)).items; RCACHE[v] = items; } catch (e) { toast(esc(e.message), 'err'); }
+    if (S.page !== 'receipts' || $('input[name=rd]:checked')?.value !== v) return;
+    render(v, items);
+  };
+  const render = (v, items) => {
     const pend = v === '1' ? posQ().map((s) => ({ local: true, id: s.client_id, sold_at: s.sold_at, total: s.items.reduce((a, i) => a + lineSum(i.qty, i.price), 0), payment: s.payment, status: 'pending', staff: { name: S.staff.name }, debtor: s.debtor })).reverse() : [];
     const all = [...pend, ...items];
     const done = items.filter((x) => x.status === 'done');
     $('#rsum').textContent = `${done.length} ta chek · ${fmt(done.reduce((s, x) => s + Number(x.total), 0))} so'm${pend.length ? ` · yuborilmagan ${pend.length}` : ''}`;
     $('#rtab').innerHTML = all.length ? `<div class="tr th"><span>Vaqt</span><span>Chek</span><span>Kassir</span><span>To'lov</span><span class="r">Summa</span><span class="r">Holat</span></div>` + all.map((x) => `<button class="tr" ${x.local ? '' : `data-sale="${x.id}"`}><span>${dt(x.sold_at)}</span><span class="mono">${x.local ? '—' : '#' + x.id}</span><span>${esc(x.staff?.name || '—')}</span><span>${x.local ? PAY[x.payment] || '' : esc(payText(x))}${x.debtor ? ' · ' + esc(x.debtor) : ''}${x.users?.name ? ' · ' + esc(x.users.name) : ''}</span><span class="r"><b style="${x.status === 'canceled' ? 'text-decoration:line-through' : ''}">${fmt(x.total)}</b></span><span class="r">${x.status === 'canceled' ? '<i class="badge spend">Bekor</i>' : x.local ? '<i class="badge adjust">Yuborilmagan</i>' : '<i class="badge earn">Sotilgan</i>'}</span></button>`).join('') : '<div class="empty-s">Chek yo\'q</div>';
   };
-  $$('input[name=rd]').forEach((r) => r.onchange = load);
+  $$('input[name=rd]').forEach((r) => r.onchange = () => load());
   $('#rtab').onclick = (e) => { const b = e.target.closest('[data-sale]'); if (b) openSale(Number(b.dataset.sale)); };
   const rt = $('#retry'); if (rt) rt.onclick = () => { setQ([...posQ(), ...posQf().map(({ err, ...s }) => s)]); LS.set('gm_pos_qf', []); flushQ(); receiptsPage(m); };
   load();
@@ -971,7 +996,7 @@ async function openSale(id) {
     $('#rp').onclick = () => printReceipt({ code: '#' + s.id, at: s.sold_at, items: r.items, total: s.total, staff: s.staff?.name, pays: [['Naqd', s.pay_cash], ['Plastik karta', s.pay_card], ['QR (Paynet)', s.pay_qr], ['Nasiya', s.pay_debt]].filter((x) => Number(x[1]) > 0), canceled: s.status === 'canceled', debtor: s.debtor });
     if (canC) $('#rcx').onclick = async () => {
       if (!confirm('Chek bekor qilinsinmi? Tovarlar omborga qaytadi.')) return;
-      try { const x = await api(`/api/kassa/pos/sales/${s.id}/cancel`, { method: 'POST' }); toast('Chek bekor qilindi' + (x.note ? '. ' + esc(x.note) : ''), x.note ? 'err' : 'ok'); closeDrawer(); posReload(); if (S.page === 'receipts') receiptsPage($('#main')); }
+      try { const x = await api(`/api/kassa/pos/sales/${s.id}/cancel`, { method: 'POST' }); toast('Chek bekor qilindi' + (x.note ? '. ' + esc(x.note) : ''), x.note ? 'err' : 'ok'); closeDrawer(); posReload(true); if (S.page === 'receipts') receiptsPage($('#main')); }
       catch (e) { toast(esc(e.message), 'err'); }
     };
   } catch (e) { $('#drawerCard').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
@@ -982,7 +1007,7 @@ function receivePage(m) {
   const R = LS.get('gm_recv', { firm: '', rows: [] });
   const save = () => LS.set('gm_recv', R);
   m.innerHTML = `<header class="top"><div><h1>Tovar qabul qilish</h1><p>Yuk kelganda skanerlang, sonini va narxini yozing. «Saqlash»da qoldiq oshadi.</p></div>
-    <div class="tools"><input class="inp" id="rf" placeholder="Firma / optomchi" value="${esc(R.firm)}" style="width:240px;margin:0"><label class="search">${I.search}<input id="rq" placeholder="Skanerlang yoki nomini yozing" autocomplete="off"></label></div></header>
+    <div class="tools"><input class="inp" id="rf" list="rfl" placeholder="Yetkazib beruvchi" value="${esc(R.firm)}" style="width:240px;margin:0"><datalist id="rfl">${suppliers().map((x) => `<option value="${esc(x)}">`).join('')}</datalist><button class="btn" id="rall">Uning tovarlari</button><label class="search">${I.search}<input id="rq" placeholder="Skanerlang yoki nomini yozing" autocomplete="off"></label></div></header>
     <div class="ps-res inline" id="rres"></div>
     <section class="panel"><div id="rlist"></div></section>`;
   const draw = () => {
@@ -998,7 +1023,7 @@ function receivePage(m) {
       if (!items.length) return toast('Miqdorlarni kiriting', 'err');
       if (!confirm(`${items.length} xil tovar omborga qo'shilsinmi?`)) return;
       rs.disabled = true;
-      try { const x = await api('/api/kassa/pos/receive', { method: 'POST', body: { items, firm: R.firm, debt: $('#rdebt').checked } }); toast(`${x.updated} xil tovar omborga qo'shildi`, 'ok'); R.rows = []; save(); posReload().then(draw); }
+      try { const x = await api('/api/kassa/pos/receive', { method: 'POST', body: { items, firm: R.firm, debt: $('#rdebt').checked } }); toast(`${x.updated} xil tovar omborga qo'shildi`, 'ok'); R.rows = []; save(); posReload(true).then(draw); }
       catch (e) { toast(esc(e.message), 'err'); rs.disabled = false; }
     };
     $('#rclr').onclick = () => { if (confirm("Ro'yxat tozalansinmi?")) { R.rows = []; save(); draw(); } };
@@ -1006,6 +1031,7 @@ function receivePage(m) {
   $('#rlist').onchange = (e) => { const t = e.target; if (t.dataset.i != null) { R.rows[t.dataset.i][t.dataset.k] = t.value; save(); draw(); } };
   $('#rlist').onclick = (e) => { const b = e.target.closest('[data-rm]'); if (b) { R.rows.splice(b.dataset.rm, 1); save(); draw(); } };
   $('#rf').oninput = () => { R.firm = $('#rf').value; save(); };
+  $('#rall').onclick = () => { const f = $('#rf').value.trim(); const l = PS.prods.filter((p) => f && (p.supplier || '') === f); if (!l.length) return toast(f ? "Bu yetkazuvchining tovarlari yo'q" : 'Yetkazib beruvchini tanlang', 'err'); l.forEach((p) => { if (!R.rows.find((x) => x.product_id === p.id)) R.rows.push({ product_id: p.id, name: p.name_uz, qty: '', cost: p.cost || '', price: p.price || '' }); }); save(); draw(); };
   const add = (p) => {
     const r = R.rows.find((x) => x.product_id === p.id);
     if (r) r.qty = (Number(r.qty) || 0) + (p.unit === 'kg' ? 0 : 1);
@@ -1055,7 +1081,7 @@ function inventoryPage(m) {
     try {
       const r = await api('/api/kassa/pos/count', { method: 'POST', body: { items } });
       const short = r.items.filter((x) => x.diff < 0).reduce((s, x) => s + Number(x.value), 0);
-      LS.set('gm_inv', null); await posReload();
+      LS.set('gm_inv', null); await posReload(true);
       m.innerHTML = `<header class="top"><div><h1>Inventarizatsiya yakunlandi</h1><p>${r.items.length} xil tovar · ${r.items.filter((x) => Number(x.diff) !== 0).length} tasida farq bor</p></div></header>
         <div class="kpis ps-k3"><div class="kpi neg"><small>Kamomad</small><b>${can('see_cost') ? fmt(-short) : '—'}<em> so'm</em></b></div></div>
         <section class="panel"><div class="ps-in th"><span>Tovar</span><span class="r">Bazada edi</span><span class="r">Sanaldi</span><span class="r">Farq</span><span class="r">Summa</span><span></span></div>${r.items.filter((x) => Number(x.diff) !== 0).map((x) => `<div class="ps-in"><span><b>${esc(x.name)}</b></span><span class="r">${qf(x.was)}</span><span class="r">${qf(x.counted)}</span><span class="r">${qf(x.diff)}</span><span class="r">${can('see_cost') ? fmt(x.value) : '—'}</span><span></span></div>`).join('') || '<div class="empty-s">Hammasi to\'g\'ri chiqdi</div>'}</section>
@@ -1105,12 +1131,14 @@ async function debtsPage(m) {
 }
 
 /* ---------- HISOBOT ---------- */
+const REPC = {};
 async function reportPage(m) {
   m.innerHTML = `<header class="top"><div><h1>Hisobot</h1><p>Sotuv, foyda va ombor</p></div><div class="tools"><button class="btn" id="pdfDl">${I.down} PDF yuklab olish</button><button class="btn" id="pdfTg">${I.tg} Telegramga yuborish</button><div class="seg">${[['1', 'Bugun'], ['7', '7 kun'], ['30', '30 kun']].map(([v, l], i) => `<label><input type="radio" name="rp" value="${v}" ${i === 0 ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></header><div id="rep"><div class="spin"></div></div>`;
-  const load = async () => {
+  const load = async (cached) => {
     try {
       const days = $('input[name=rp]:checked').value;
-      const r = await api('/api/kassa/pos/report?days=' + days); REP = { data: r, days };
+      const r = cached || await api('/api/kassa/pos/report?days=' + days); REP = { data: r, days }; REPC[days] = r;
+      if (S.page !== 'report' || $('input[name=rp]:checked')?.value !== days) return;
       const max = Math.max(1, ...r.days.map((d) => d.sum));
       $('#rep').innerHTML = `<div class="kpis">
         <div class="kpi"><small>Savdo</small><b>${fmt(r.total)}<em> so'm</em></b></div>
@@ -1132,14 +1160,15 @@ async function reportPage(m) {
             <h2 style="margin-top:18px">Kam qolgan tovarlar</h2>${r.low.map((x) => `<div class="frow"><span class="t"><b>${esc(x.name)}</b></span><span class="a ${x.stock <= 0 ? 'neg' : ''}">${qf(x.stock)} ${x.unit}</span></div>`).join('') || '<div class="empty-s">Yo\'q</div>'}</section></div>`;
     } catch (e) { $('#rep').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   };
-  $$('input[name=rp]').forEach((x) => x.onchange = load);
+  const go = () => { const d = $('input[name=rp]:checked').value; if (REPC[d]) load(REPC[d]); load(); };
+  $$('input[name=rp]').forEach((x) => x.onchange = go);
   $('#pdfDl').onclick = async () => { try { const { doc, name } = await reportPdf(); doc.save(name); } catch (e) { toast(esc(e.message), 'err'); } };
   $('#pdfTg').onclick = async () => {
     const b = $('#pdfTg'); b.disabled = true;
     try { const { doc, name } = await reportPdf(); const data = doc.output('datauristring').split(',')[1]; await api('/api/kassa/pos/report-pdf', { method: 'POST', body: { name, data } }); toast('PDF Telegramga yuborildi (admin bot)', 'ok'); }
     catch (e) { toast(esc(e.message), 'err'); } finally { b.disabled = false; }
   };
-  load();
+  go();
 }
 
 /* ---------- XODIMLAR ---------- */
@@ -1232,7 +1261,7 @@ function printLabels(html, copies) {
   el.style.cssText = '';
   let pg = $('#pgsz'); if (!pg) { pg = document.createElement('style'); pg.id = 'pgsz'; document.head.appendChild(pg); }
   pg.textContent = `@page{size:${w}mm ${h}mm;margin:0} #rcpt{padding:1.5mm 2mm!important}`;
-  setTimeout(() => window.print(), 60);
+  setTimeout(doPrint, 60);
 }
 let LBL = null;
 function labelsPage(m) {

@@ -63,7 +63,7 @@ const pinFails = new Map();
 
 // ---------- Yordamchi ----------
 const tzDayStart = (daysAgo = 0) => { const d = new Date(Date.now() + 5 * 3600e3); d.setUTCHours(0, 0, 0, 0); return new Date(d.getTime() - 5 * 3600e3 - daysAgo * 86400e3).toISOString(); };
-const P_FIELDS = 'id,category_id,name_uz,name_ru,image,unit,price,old_price,in_stock,popular,sort,barcode,active,stock,cost';
+const P_FIELDS = 'id,name_uz,unit,price,barcode,active,stock,cost,supplier';
 const clean = (p, st) => (can(st, 'see_cost') ? p : { ...p, cost: undefined });
 const money = (v) => { const n = Math.round(Number(v)); if (!(n >= 0 && n < 1e10)) throw err(400, "Summa noto'g'ri"); return n; };
 const qtyOf = (v) => { const n = Math.round(Number(String(v).replace(',', '.')) * 1000) / 1000; if (!(n > 0 && n < 1e6)) throw err(400, "Miqdor noto'g'ri"); return n; };
