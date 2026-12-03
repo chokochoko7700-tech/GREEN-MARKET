@@ -160,12 +160,14 @@ async function handle(req, res, url, sess, h) {
     if (!/^[\w-]{8,64}$/.test(client_id)) throw err(400, "Chek identifikatori noto'g'ri");
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 300).map((x) => ({ product_id: Number(x.product_id) || 0, qty: qtyOf(x.qty), price: money(x.price), name: String(x.name || '').slice(0, 120) }));
     if (!items.length) throw err(400, "Chek bo'sh");
-    const payment = ['cash', 'card', 'debt'].includes(b.payment) ? b.payment : 'cash';
-    const debtor = payment === 'debt' ? String(b.debtor || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
-    if (payment === 'debt' && !debtor) throw err(400, 'Qarzdor ismini yozing');
+    const payment = ['cash', 'card', 'qr', 'debt', 'mixed'].includes(b.payment) ? b.payment : 'cash';
+    const pays = payment === 'mixed' && b.pays ? { card: money(b.pays.card || 0), qr: money(b.pays.qr || 0), debt: money(b.pays.debt || 0) } : undefined;
+    const hasDebt = payment === 'debt' || (pays && pays.debt > 0);
+    const debtor = hasDebt ? String(b.debtor || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    if (hasDebt && !debtor) throw err(400, 'Nasiya uchun mijoz ismini yozing');
     const customer_id = Number(b.customer_id) || null;
     const sold_at = b.sold_at && !Number.isNaN(Date.parse(b.sold_at)) ? new Date(Math.min(Date.parse(b.sold_at), Date.now())).toISOString() : new Date().toISOString();
-    const sale = await rpcOne('pos_sale', { p: { client_id, sold_at, staff_id: st.id, cashier_tg: cashier, payment, receipt: Boolean(b.receipt), customer_id, debtor, phone: String(b.phone || '').slice(0, 20), items } });
+    const sale = await rpcOne('pos_sale', { p: { client_id, sold_at, staff_id: st.id, cashier_tg: cashier, payment, pays, receipt: Boolean(b.receipt), customer_id, debtor, phone: String(b.phone || '').slice(0, 20), items } });
     // Keshbek kartasi bilan sotuv: keshbek avtomatik (qarzga sotuvda — yo'q)
     let cashback = null;
     if (customer_id && payment !== 'debt' && sale.status === 'done') {
@@ -179,7 +181,7 @@ async function handle(req, res, url, sess, h) {
   if (p === '/api/kassa/pos/sales' && m === 'GET') {
     const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 1));
     const only = url.searchParams.get('day') === 'yest';
-    let q = `select=id,client_id,sold_at,total,cost_total,payment,receipt,status,debtor,staff_id,customer_id,staff:staff_id(name),users:customer_id(name)&order=sold_at.desc&limit=1000&sold_at=gte.${tzDayStart(only ? 1 : days - 1)}`;
+    let q = `select=id,client_id,sold_at,total,cost_total,payment,pay_cash,pay_card,pay_qr,pay_debt,receipt,status,debtor,staff_id,customer_id,staff:staff_id(name),users:customer_id(name)&order=sold_at.desc&limit=1000&sold_at=gte.${tzDayStart(only ? 1 : days - 1)}`;
     if (only) q += `&sold_at=lt.${tzDayStart(0)}`;
     const rows = await db.select('sales', q);
     return json(res, 200, { items: rows.map((r) => (can(st, 'see_cost') ? r : { ...r, cost_total: undefined })) });
@@ -258,7 +260,7 @@ async function handle(req, res, url, sess, h) {
     const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 1));
     const from = tzDayStart(days - 1);
     const [sales, items, stock] = await Promise.all([
-      db.select('sales', `sold_at=gte.${from}&status=eq.done&select=id,sold_at,total,cost_total,payment,staff:staff_id(name)&limit=20000`),
+      db.select('sales', `sold_at=gte.${from}&status=eq.done&select=id,sold_at,total,cost_total,payment,pay_cash,pay_card,pay_qr,pay_debt,staff:staff_id(name)&limit=20000`),
       db.select('sale_items', `select=product_id,name,qty,price,cost,sales!inner(sold_at,status)&sales.sold_at=gte.${from}&sales.status=eq.done&limit=50000`),
       db.select('products', 'active=eq.true&select=id,name_uz,stock,cost,price,unit&limit=5000'),
     ]);
@@ -266,14 +268,14 @@ async function handle(req, res, url, sess, h) {
     const byProd = new Map();
     items.forEach((i) => { const k = i.product_id || i.name; const x = byProd.get(k) || { name: i.name, qty: 0, sum: 0, profit: 0 }; x.qty += Number(i.qty); x.sum += Math.round(i.qty * i.price); x.profit += Math.round(i.qty * (i.price - i.cost)); byProd.set(k, x); });
     const byDay = new Map();
-    sales.forEach((s) => { const d = new Date(new Date(s.sold_at).getTime() + 5 * 3600e3).toISOString().slice(0, 10); const x = byDay.get(d) || { day: d, sum: 0, n: 0 }; x.sum += Number(s.total); x.n++; byDay.set(d, x); });
+    sales.forEach((s) => { const d = new Date(new Date(s.sold_at).getTime() + 5 * 3600e3).toISOString().slice(0, 10); const x = byDay.get(d) || { day: d, sum: 0, n: 0, cash: 0, card: 0, qr: 0, debt: 0 }; x.sum += Number(s.total); x.n++; x.cash += Number(s.pay_cash); x.card += Number(s.pay_card); x.qr += Number(s.pay_qr); x.debt += Number(s.pay_debt); byDay.set(d, x); });
     const byStaff = new Map();
-    sales.forEach((s) => { const k = s.staff?.name || '—'; const x = byStaff.get(k) || { name: k, sum: 0, n: 0 }; x.sum += Number(s.total); x.n++; byStaff.set(k, x); });
+    sales.forEach((s) => { const k = s.staff?.name || '—'; const x = byStaff.get(k) || { name: k, sum: 0, n: 0, cash: 0 }; x.sum += Number(s.total); x.cash += Number(s.pay_cash); x.n++; byStaff.set(k, x); });
     const seeCost = can(st, 'see_cost');
     return json(res, 200, {
       total: sum(sales, (s) => s.total), count: sales.length,
       profit: seeCost ? sum(sales, (s) => s.total - s.cost_total) : null,
-      pay: { cash: sum(sales.filter((s) => s.payment === 'cash'), (s) => s.total), card: sum(sales.filter((s) => s.payment === 'card'), (s) => s.total), debt: sum(sales.filter((s) => s.payment === 'debt'), (s) => s.total) },
+      pay: { cash: sum(sales, (s) => s.pay_cash), card: sum(sales, (s) => s.pay_card), qr: sum(sales, (s) => s.pay_qr), debt: sum(sales, (s) => s.pay_debt) },
       top: [...byProd.values()].sort((a, b) => b.sum - a.sum).slice(0, 20).map((x) => (seeCost ? x : { ...x, profit: undefined })),
       days: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)),
       staff: [...byStaff.values()],

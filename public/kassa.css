@@ -372,3 +372,12 @@ select { height: 44px; padding: 0 12px; border-radius: 14px; border: 1px solid v
 }
 
 .side { overflow-y: auto; gap: 18px; } .side nav button { padding: 9px 12px; }
+
+.ps-pay { height: 56px; font-size: 15px; padding: 0 8px; white-space: normal; line-height: 1.1; }
+.ps-pay kbd { display: none; }
+.ps-pay.qr { background: #e8f0ff; color: #1d4fd8; }
+.ps-split { display: flex; gap: 8px; align-items: flex-start; } .ps-split .money { flex: 1; } .ps-split .btn { height: 54px; }
+.ps-split-st { font-size: 18px; padding: 10px 2px 14px; }
+.kpis.ps-k4 { grid-template-columns: repeat(4, 1fr); }
+.ps-in.ps-days { grid-template-columns: .7fr 1fr 1fr 1fr 1fr 1.1fr; font-size: 14px; }
+.ps-split { margin-bottom: 10px; } .ps-split .money { min-width: 0; margin-bottom: 0; } .ps-split .money input { min-width: 0; width: 100%; } .ps-split .btn { flex: none; padding: 0 12px; }

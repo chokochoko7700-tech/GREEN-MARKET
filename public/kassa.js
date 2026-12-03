@@ -151,9 +151,9 @@ async function logout(silent) {
 }
 
 /* ---------- Asosiy ko'rinish ---------- */
-const NAV_ALL = [['pos', 'Sotuv', I.bag], ['receipts', 'Cheklar', I.list], ['kassa', 'Keshbek', I.card, 'cashback'], ['customers', 'Mijozlar', I.users], ['products', 'Mahsulotlar', I.box],
+const NAV_ALL = [['pos', 'Sotuv', I.bag], ['receipts', 'Cheklar', I.list], ['products', 'Mahsulotlar', I.box],
   ['receive', 'Qabul', I.down, 'receive'], ['inventory', 'Inventarizatsiya', I.check, 'inventory'], ['debts', 'Qarzlar', I.wallet], ['report', 'Hisobot', I.scan, 'reports'],
-  ['tx', 'Keshbek tarixi', I.list, 'cashback'], ['staff', 'Xodimlar', I.users, 'staff'], ['settings', 'Sozlamalar', I.gear]];
+  ['staff', 'Xodimlar', I.users, 'staff'], ['settings', 'Sozlamalar', I.gear]];
 const navList = () => NAV_ALL.filter((x) => !x[3] || can(x[3]));
 function shell() {
   $('#app').innerHTML = `<div class="shell">
@@ -541,7 +541,7 @@ function txPage(m) {
 
 /* ---------- Sozlamalar ---------- */
 function settings(m) {
-  if (!can('settings')) { m.innerHTML = `<header class="top"><div><h1>Sozlamalar</h1></div></header><div class="sgrid">${posSettingsPanel()}</div>`; bindPosSettings(); return; }
+  if (true) { m.innerHTML = `<header class="top"><div><h1>Sozlamalar</h1></div></header><div class="sgrid">${posSettingsPanel()}<section class="panel form"><h2>Qurilma</h2><dl class="meta"><dt>Versiya</dt><dd class="mono">${esc(window.APP_VERSION)}</dd><dt>Skaner</dt><dd>USB shtrix-kod skaneri</dd></dl><button class="btn" id="lo2">${I.out} Bu kompyuterni kassadan chiqarish</button></section></div>`; bindPosSettings(); $('#lo2').onclick = () => { if (confirm('Kompyuterni kassadan chiqarasizmi?')) logout(); }; return; }
   const s = S.settings;
   m.innerHTML = `<header class="top"><div><h1>Sozlamalar</h1><p>Keshbek qoidalari barcha mijozlarga darhol qo'llanadi</p></div></header>
     <div class="sgrid">
@@ -634,7 +634,7 @@ function printReceipt(r) {
   if (!el) { el = document.createElement('div'); el.id = 'rcpt'; document.body.appendChild(el); }
   el.innerHTML = `<div class="c"><b style="font-size:15px">${esc(st.shop)}</b><br>${dt(r.at)}<br>Chek: ${esc(r.code)}${r.staff ? '<br>Kassir: ' + esc(r.staff) : ''}${r.canceled ? '<br><b>BEKOR QILINGAN</b>' : ''}${r.debtor ? '<br>Qarzga: ' + esc(r.debtor) : ''}</div><hr>`
     + r.items.map((i) => `<div>${esc(i.name)}</div><div class="r"><span>${qf(i.qty)} x ${fmt(i.price)}</span><span>${fmt(lineSum(i.qty, i.price))}</span></div>`).join('')
-    + `<hr><div class="r"><b>JAMI</b><b>${fmt(r.total)} so'm</b></div>${r.pay ? `<div class="r"><span>To'lov</span><span>${esc(r.pay)}</span></div>` : ''}<hr><div class="c">${esc(st.foot)}</div>`;
+    + `<hr><div class="r"><b>JAMI</b><b>${fmt(r.total)} so'm</b></div>${(r.pays || (r.pay ? [[r.pay, r.total]] : [])).map(([l, v]) => `<div class="r"><span>${esc(l)}</span><span>${fmt(v)}</span></div>`).join('')}${r.change ? `<div class="r"><span>Qaytim</span><span>${fmt(r.change)}</span></div>` : ''}<hr><div class="c">${esc(st.foot)}</div>`;
   el.style.cssText = `display:block;position:absolute;left:-9999px;width:${st.pw == 58 ? 48 : 72}mm`;
   const mm = Math.ceil(el.scrollHeight * 25.4 / 96) + 8;
   el.style.cssText = `width:${st.pw == 58 ? 48 : 72}mm`;
@@ -642,7 +642,12 @@ function printReceipt(r) {
   pg.textContent = `@page{size:${st.pw == 58 ? 58 : 80}mm ${mm}mm;margin:0}`;
   setTimeout(() => window.print(), 60);
 }
-const PAY = { cash: 'Naqd', card: 'Karta', debt: 'Qarzga' };
+const PAY = { cash: 'Naqd', card: 'Plastik karta', qr: 'QR (Paynet)', debt: 'Nasiya', mixed: "Bo'lib" };
+// Chekdagi to'lov: "QR 30 000 + Naqd 17 300"
+const payText = (s) => {
+  if (s.payment !== 'mixed') return PAY[s.payment] || '';
+  return [['pay_cash', 'Naqd'], ['pay_card', 'Karta'], ['pay_qr', 'QR'], ['pay_debt', 'Nasiya']].filter(([k]) => Number(s[k]) > 0).map(([k, l]) => `${l} ${fmt(s[k])}`).join(' + ');
+};
 
 /* ---------- Xodim: PIN bilan kirish ---------- */
 async function staffScreen(msg) {
@@ -717,8 +722,8 @@ function posPage(m) {
       <div class="ps-total"><small>JAMI · <span id="pcnt">0</span> xil</small><b id="psum">0</b><em>so'm</em></div>
       <label class="ps-rc"><input type="checkbox" id="rc" ${PS.receipt ? 'checked' : ''}><span>Chek chiqarilsin</span></label>
       <button class="btn primary xl" id="payCash">Naqd <kbd>F9</kbd></button>
-      <button class="btn xl" id="payCard">Karta <kbd>F10</kbd></button>
-      <button class="btn xl ps-debt" id="payDebt">Qarzga yozish</button>
+      <div class="two"><button class="btn ps-pay" id="payCard">${I.card} Plastik <kbd>F10</kbd></button><button class="btn ps-pay qr" id="payQr">QR Paynet <kbd>F11</kbd></button></div>
+      <div class="two"><button class="btn ps-pay ps-debt" id="payDebt">Nasiya</button><button class="btn ps-pay" id="paySplit">Bo'lib to'lash <kbd>F8</kbd></button></div>
       <button class="btn" id="kgBtn">${I.box} Kg tovar (tarozi)</button>
       <button class="btn" id="clr" style="color:var(--neg)">${I.x} Savatni tozalash</button>
       <div class="ps-who"><b>${esc(S.staff.name)}</b><span id="qbadge" class="badge spend" hidden></span><button class="btn" id="lock">Kassirni almashtirish</button></div>
@@ -732,6 +737,8 @@ function posPage(m) {
   $('#rc').onchange = () => { PS.receipt = $('#rc').checked; LS.set('gm_pos_rc', PS.receipt); };
   $('#payCash').onclick = () => pay('cash');
   $('#payCard').onclick = () => pay('card');
+  $('#payQr').onclick = () => pay('qr');
+  $('#paySplit').onclick = paySplit;
   $('#payDebt').onclick = payDebt;
   $('#kgBtn').onclick = kgPick;
   $('#clr').onclick = () => { if (PS.cart.length && confirm('Savat tozalansinmi?')) { PS.cart = []; PS.cust = null; drawCart(); } };
@@ -776,7 +783,7 @@ function drawCart() {
       <span class="r"><b>${fmt(lineSum(c.qty, c.price))}</b></span><span class="r"><button class="icon-btn" data-rm="${i}">${I.x}</button></span></div>`).join('')
     : `<div class="ps-empty">${I.bag}<b>Savat bo'sh</b><span>Tovarni skanerlang, chapdan tanlang yoki nomini yozing</span></div>`;
   $('#psum').textContent = fmt(total); $('#pcnt').textContent = PS.cart.length;
-  ['#payCash', '#payCard', '#payDebt'].forEach((s) => { $(s).disabled = !PS.cart.length; });
+  ['#payCash', '#payCard', '#payQr', '#paySplit', '#payDebt'].forEach((s) => { $(s).disabled = !PS.cart.length; });
   el.onclick = (e) => {
     const d = e.target.closest('[data-d]'), rm = e.target.closest('[data-rm]'), w = e.target.closest('[data-w]'), st = e.target.closest('[data-set]');
     if (d) { const c = PS.cart[d.dataset.d]; c.qty += Number(d.dataset.v); if (c.qty <= 0) PS.cart.splice(d.dataset.d, 1); drawCart(); }
@@ -785,7 +792,7 @@ function drawCart() {
     if (st) { const v = Number(String(prompt('Miqdor:', PS.cart[st.dataset.set].qty) || '').replace(',', '.')); if (v > 0) { PS.cart[st.dataset.set].qty = Math.round(v); drawCart(); } }
   };
   const cb = $('#custBar');
-  if (cb) cb.innerHTML = PS.cust ? `<div class="ps-cust"><i class="ava sm">${esc(initials(PS.cust.name))}</i><span><b>${esc(PS.cust.name)}</b><small>Keshbek kartasi · balans ${fmt(PS.cust.balance)} so'm · ${S.settings.threshold <= total ? `<b class="pos">+${fmt(calc(total))} so'm keshbek</b>` : `${fmt(S.settings.threshold)} so'mdan keshbek`}</small></span><button class="icon-btn" id="custX">${I.x}</button></div>` : '';
+  if (cb) cb.innerHTML = false && PS.cust ? `<div class="ps-cust"><i class="ava sm">${esc(initials(PS.cust.name))}</i><span><b>${esc(PS.cust.name)}</b><small>Keshbek kartasi · balans ${fmt(PS.cust.balance)} so'm · ${S.settings.threshold <= total ? `<b class="pos">+${fmt(calc(total))} so'm keshbek</b>` : `${fmt(S.settings.threshold)} so'mdan keshbek`}</small></span><button class="icon-btn" id="custX">${I.x}</button></div>` : '';
   const cx = $('#custX'); if (cx) cx.onclick = () => { PS.cust = null; drawCart(); };
   el.scrollTop = el.scrollHeight;
 }
@@ -837,15 +844,17 @@ function sell(payment, extra = {}) {
   const items = PS.cart.map((c) => ({ product_id: c.product_id, name: c.name, qty: c.qty, price: c.price }));
   if (items.some((i) => !(i.price > 0))) { toast("Narxi 0 bo'lgan tovar bor", 'err'); return null; }
   const total = items.reduce((s, i) => s + lineSum(i.qty, i.price), 0);
-  const sale = { client_id: uid(), sold_at: new Date().toISOString(), items, payment, receipt: PS.receipt, customer_id: PS.cust ? PS.cust.id : null, ...extra };
+  const { change: _chg, ...ext } = extra;
+  const sale = { client_id: uid(), sold_at: new Date().toISOString(), items, payment, receipt: PS.receipt, ...ext };
   setQ([...posQ(), sale]);
   items.forEach((i) => { const p = byId.get(i.product_id); if (p) p.stock = Number(p.stock) - i.qty; });
   LS.set('gm_pos_p', PS.prods);
   const top = new Map(PS.top.map((id, i) => [id, 1000 - i])); items.forEach((i) => top.set(i.product_id, (top.get(i.product_id) || 0) + 5));
   PS.top = [...top.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, 60); LS.set('gm_pos_top', PS.top);
-  if (PS.receipt) printReceipt({ code: sale.client_id.slice(0, 6).toUpperCase(), at: sale.sold_at, items, total, staff: S.staff.name, pay: PAY[payment], debtor: extra.debtor });
+  const lines = payment === 'mixed' ? [['Naqd', total - (extra.pays.card + extra.pays.qr + extra.pays.debt)], ['Plastik karta', extra.pays.card], ['QR (Paynet)', extra.pays.qr], ['Nasiya', extra.pays.debt]].filter((x) => x[1] > 0) : [[PAY[payment], total]];
+  if (PS.receipt) printReceipt({ code: sale.client_id.slice(0, 6).toUpperCase(), at: sale.sold_at, items, total, staff: S.staff.name, pays: lines, change: extra.change, debtor: extra.debtor });
   PS.cart = []; PS.cust = null; drawCart(); if (PS.tab === 'top') drawTiles();
-  beep(true); toast(`Sotildi: <b>${fmt(total)} so'm</b> · ${PAY[payment]}`, 'ok');
+  beep(true); toast(`Sotildi: <b>${fmt(total)} so'm</b> · ${lines.map((x) => x[0] + (lines.length > 1 ? ' ' + fmt(x[1]) : '')).join(' + ')}${extra.change ? ` · qaytim <b>${fmt(extra.change)}</b>` : ''}`, 'ok');
   flushQ(); $('#psq')?.focus();
   return sale;
 }
@@ -862,21 +871,62 @@ function payDebt() {
   setTimeout(() => $('#dn').focus(), 60);
   $('#df').onsubmit = (e) => { e.preventDefault(); const n = $('#dn').value.replace(/\s+/g, ' ').trim(); if (!n) return; closeDrawer(); sell('debt', { debtor: n, phone: $('#dp').value.trim() }); };
 }
+// Bo'lib to'lash: masalan bir qismi QR, qolgani naqd. Naqd ko'p berilsa — qaytim.
+function paySplit() {
+  if (!PS.cart.length) return;
+  const total = PS.cart.reduce((s, c) => s + lineSum(c.qty, c.price), 0);
+  const F = [['qr', 'QR (Paynet)'], ['card', 'Plastik karta'], ['debt', 'Nasiya'], ['cash', 'Naqd (mijoz bergan)']];
+  openDrawer(`<div class="dr-h"><h2>Bo'lib to'lash</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
+    <div class="ps-total sm"><small>Chek summasi</small><b>${fmt(total)}</b><em>so'm</em></div>
+    <form id="spf">${F.map(([k, l]) => `<label class="lbl">${l}</label><div class="ps-split"><div class="money sm"><input id="sp_${k}" inputmode="numeric" autocomplete="off" placeholder="0"><span>so'm</span></div><button type="button" class="btn" data-rest="${k}">Qolgani</button></div>`).join('')}
+    <div id="spn" hidden><label class="lbl">Nasiya — mijoz ismi</label><input class="inp" id="sp_name" autocomplete="off" style="width:100%"></div>
+    <div class="ps-split-st" id="spst"></div>
+    <button class="btn primary xl" id="spok" disabled>Sotish</button></form>`);
+  const v = (k) => num($('#sp_' + k).value);
+  const upd = () => {
+    const nonCash = v('qr') + v('card') + v('debt'), cash = v('cash'), left = total - nonCash - cash;
+    $('#spn').hidden = !v('debt');
+    let msg, ok = false;
+    if (nonCash > total) msg = `<b class="neg">QR + karta + nasiya chekdan ko'p: ${fmt(nonCash - total)} so'm ortiq</b>`;
+    else if (left > 0) msg = `Yana <b class="neg">${fmt(left)} so'm</b> kerak`;
+    else { ok = true; msg = left < 0 ? `Qaytim: <b class="pos">${fmt(-left)} so'm</b>` : '<b class="pos">To\'g\'ri ✓</b>'; }
+    $('#spst').innerHTML = msg; $('#spok').disabled = !ok || (v('debt') > 0 && !$('#sp_name').value.trim());
+  };
+  F.forEach(([k]) => moneyInput($('#sp_' + k), upd));
+  $('#sp_name').oninput = upd;
+  $$('[data-rest]', $('#drawerCard')).forEach((b) => b.onclick = () => {
+    const k = b.dataset.rest; $('#sp_' + k).value = '';
+    const others = F.filter(([x]) => x !== k).reduce((s, [x]) => s + v(x), 0);
+    const r = Math.max(0, total - others); $('#sp_' + k).value = r ? fmt(r) : ''; upd();
+  });
+  setTimeout(() => $('#sp_qr').focus(), 80); upd();
+  $('#spf').onsubmit = (e) => {
+    e.preventDefault(); if ($('#spok').disabled) return;
+    const pays = { qr: v('qr'), card: v('card'), debt: v('debt') };
+    const change = Math.max(0, v('cash') - (total - pays.qr - pays.card - pays.debt));
+    closeDrawer();
+    const extra = { pays, change };
+    if (pays.debt) { extra.debtor = $('#sp_name').value.replace(/\s+/g, ' ').trim(); }
+    sell('mixed', extra);
+  };
+}
 document.addEventListener('keydown', (e) => {
   if (S.page !== 'pos' || !$('#psq') || !$('#drawer').hidden) return;
   if (e.key === 'F1') { e.preventDefault(); $('#psq').focus(); }
   if (e.key === 'F9') { e.preventDefault(); pay('cash'); }
   if (e.key === 'F10') { e.preventDefault(); pay('card'); }
+  if (e.key === 'F11') { e.preventDefault(); pay('qr'); }
+  if (e.key === 'F8') { e.preventDefault(); paySplit(); }
 });
 // POS sahifasida skanerlangan kod
 async function posScan(code) {
   const p = byBc.get(code);
   if (p) { beep(true); return addCart(p); }
-  if (/^7070\d{12}$/.test(code)) {
+  if (false && /^7070\d{12}$/.test(code)) {
     try { const r = await api('/api/kassa/scan?code=' + code); if (r.type === 'card') { PS.cust = r.customer; beep(true); toast(`Mijoz: <b>${esc(r.customer.name)}</b> — keshbek shu chekka yoziladi`, 'ok'); drawCart(); return; } }
     catch (e) { beep(false); return toast(esc(e.message), 'err'); }
   }
-  if (/^55\d{16}$/.test(code)) { toast("Keshbekdan to'lash — Keshbek bo'limida", 'ok'); show('kassa'); return cbScan(code); }
+  if (false && /^55\d{16}$/.test(code)) { toast("Keshbekdan to'lash — Keshbek bo'limida", 'ok'); show('kassa'); return cbScan(code); }
   try { const r = await api('/api/kassa/scan?code=' + code); if (r.type === 'product') { await posReload(); const pp = byId.get(r.product.id); beep(true); return addCart(pp || { ...r.product }); } } catch {}
   beep(false);
   if (can('products')) { toast(`Shtrix-kod <b>${code}</b> bazada yo'q — yangi mahsulot`, 'err'); productForm({ barcode: code }); }
@@ -897,7 +947,7 @@ function receiptsPage(m) {
     const all = [...pend, ...items];
     const done = items.filter((x) => x.status === 'done');
     $('#rsum').textContent = `${done.length} ta chek · ${fmt(done.reduce((s, x) => s + Number(x.total), 0))} so'm${pend.length ? ` · yuborilmagan ${pend.length}` : ''}`;
-    $('#rtab').innerHTML = all.length ? `<div class="tr th"><span>Vaqt</span><span>Chek</span><span>Kassir</span><span>To'lov</span><span class="r">Summa</span><span class="r">Holat</span></div>` + all.map((x) => `<button class="tr" ${x.local ? '' : `data-sale="${x.id}"`}><span>${dt(x.sold_at)}</span><span class="mono">${x.local ? '—' : '#' + x.id}</span><span>${esc(x.staff?.name || '—')}</span><span>${PAY[x.payment] || ''}${x.debtor ? ' · ' + esc(x.debtor) : ''}${x.users?.name ? ' · ' + esc(x.users.name) : ''}</span><span class="r"><b style="${x.status === 'canceled' ? 'text-decoration:line-through' : ''}">${fmt(x.total)}</b></span><span class="r">${x.status === 'canceled' ? '<i class="badge spend">Bekor</i>' : x.local ? '<i class="badge adjust">Yuborilmagan</i>' : '<i class="badge earn">Sotilgan</i>'}</span></button>`).join('') : '<div class="empty-s">Chek yo\'q</div>';
+    $('#rtab').innerHTML = all.length ? `<div class="tr th"><span>Vaqt</span><span>Chek</span><span>Kassir</span><span>To'lov</span><span class="r">Summa</span><span class="r">Holat</span></div>` + all.map((x) => `<button class="tr" ${x.local ? '' : `data-sale="${x.id}"`}><span>${dt(x.sold_at)}</span><span class="mono">${x.local ? '—' : '#' + x.id}</span><span>${esc(x.staff?.name || '—')}</span><span>${x.local ? PAY[x.payment] || '' : esc(payText(x))}${x.debtor ? ' · ' + esc(x.debtor) : ''}${x.users?.name ? ' · ' + esc(x.users.name) : ''}</span><span class="r"><b style="${x.status === 'canceled' ? 'text-decoration:line-through' : ''}">${fmt(x.total)}</b></span><span class="r">${x.status === 'canceled' ? '<i class="badge spend">Bekor</i>' : x.local ? '<i class="badge adjust">Yuborilmagan</i>' : '<i class="badge earn">Sotilgan</i>'}</span></button>`).join('') : '<div class="empty-s">Chek yo\'q</div>';
   };
   $$('input[name=rd]').forEach((r) => r.onchange = load);
   $('#rtab').onclick = (e) => { const b = e.target.closest('[data-sale]'); if (b) openSale(Number(b.dataset.sale)); };
@@ -910,12 +960,12 @@ async function openSale(id) {
     const r = await api('/api/kassa/pos/sales/' + id); const s = r.sale;
     const canC = s.status === 'done' && can('cancel');
     $('#drawerCard').innerHTML = `<div class="dr-h"><h2>Chek #${s.id}</h2><button class="icon-btn" data-dclose>${I.x}</button></div>
-      <div class="ps-total sm"><small>${dt(s.sold_at)} · ${PAY[s.payment]}${s.status === 'canceled' ? ' · BEKOR QILINGAN' : ''}</small><b>${fmt(s.total)}</b><em>so'm</em></div>
+      <div class="ps-total sm"><small>${dt(s.sold_at)} · ${esc(payText(s))}${s.status === 'canceled' ? ' · BEKOR QILINGAN' : ''}</small><b>${fmt(s.total)}</b><em>so'm</em></div>
       <dl class="meta"><dt>Kassir</dt><dd>${esc(s.staff?.name || '—')}</dd>${s.users ? `<dt>Keshbek mijozi</dt><dd>${esc(s.users.name)}</dd>` : ''}${s.debtor ? `<dt>Qarzdor</dt><dd>${esc(s.debtor)}</dd>` : ''}${can('see_cost') ? `<dt>Foyda</dt><dd>${fmt(s.total - s.cost_total)} so'm</dd>` : ''}</dl>
       <div class="feed-list">${r.items.map((x) => `<div class="frow"><span class="t"><b>${esc(x.name)}</b><small>${qf(x.qty)} × ${fmt(x.price)}</small></span><span class="a">${fmt(lineSum(x.qty, x.price))}</span></div>`).join('')}</div>
       <div class="two" style="margin-top:14px"><button class="btn" id="rp">Chop etish</button>${canC ? `<button class="btn danger" id="rcx">Bekor qilish</button>` : ''}</div>
       ${s.status === 'done' && !can('cancel') ? '<p class="hint">Chekni bekor qilishga ruxsatingiz yo\'q.</p>' : ''}`;
-    $('#rp').onclick = () => printReceipt({ code: '#' + s.id, at: s.sold_at, items: r.items, total: s.total, staff: s.staff?.name, pay: PAY[s.payment], canceled: s.status === 'canceled', debtor: s.debtor });
+    $('#rp').onclick = () => printReceipt({ code: '#' + s.id, at: s.sold_at, items: r.items, total: s.total, staff: s.staff?.name, pays: [['Naqd', s.pay_cash], ['Plastik karta', s.pay_card], ['QR (Paynet)', s.pay_qr], ['Nasiya', s.pay_debt]].filter((x) => Number(x[1]) > 0), canceled: s.status === 'canceled', debtor: s.debtor });
     if (canC) $('#rcx').onclick = async () => {
       if (!confirm('Chek bekor qilinsinmi? Tovarlar omborga qaytadi.')) return;
       try { const x = await api(`/api/kassa/pos/sales/${s.id}/cancel`, { method: 'POST' }); toast('Chek bekor qilindi' + (x.note ? '. ' + esc(x.note) : ''), x.note ? 'err' : 'ok'); closeDrawer(); posReload(); if (S.page === 'receipts') receiptsPage($('#main')); }
@@ -1062,12 +1112,18 @@ async function reportPage(m) {
         <div class="kpi"><small>Savdo</small><b>${fmt(r.total)}<em> so'm</em></b></div>
         <div class="kpi pos"><small>Foyda</small><b>${r.profit == null ? '—' : fmt(r.profit)}<em> ${r.profit != null && r.total ? Math.round(r.profit / r.total * 100) + '%' : ''}</em></b></div>
         <div class="kpi"><small>Cheklar</small><b>${r.count}<em> · o'rtacha ${fmt(r.count ? r.total / r.count : 0)}</em></b></div>
-        <div class="kpi"><small>Naqd / Karta / Qarz</small><b style="font-size:17px">${fmt(r.pay.cash)} / ${fmt(r.pay.card)} / ${fmt(r.pay.debt)}</b></div>
         <div class="kpi"><small>Ombordagi tovar (kelish narxida)</small><b>${r.stock_value == null ? '—' : fmt(r.stock_value)}<em> so'm</em></b></div></div>
+        <div class="kpis ps-k4">
+        <div class="kpi pos"><small>Naqd — kassada bo'lishi kerak</small><b>${fmt(r.pay.cash)}<em> so'm</em></b></div>
+        <div class="kpi"><small>Plastik karta (terminal)</small><b>${fmt(r.pay.card)}<em> so'm</em></b></div>
+        <div class="kpi"><small>QR (Paynet)</small><b>${fmt(r.pay.qr)}<em> so'm</em></b></div>
+        <div class="kpi neg"><small>Nasiyaga berildi</small><b>${fmt(r.pay.debt)}<em> so'm</em></b></div>
+        </div>
+        <p class="hint">Kun oxirida solishtiring: kassadagi naqd pulni sanang, terminal chekidagi summani «Plastik karta» bilan, Paynet ilovasidagi tushumni «QR (Paynet)» bilan.</p>
         ${r.no_cost ? `<p class="hint">${r.no_cost} ta mahsulotda kelish narxi yozilmagan — foyda to'liq hisoblanmaydi.</p>` : ''}
         <div class="sgrid">
           <section class="panel"><h2>Eng ko'p pul keltirgan tovarlar</h2><div class="ps-in th"><span>Tovar</span><span class="r">Soni</span><span class="r">Savdo</span><span class="r">Foyda</span><span></span><span></span></div>${r.top.map((x) => `<div class="ps-in"><span>${esc(x.name)}</span><span class="r">${qf(x.qty)}</span><span class="r"><b>${fmt(x.sum)}</b></span><span class="r">${x.profit == null ? '—' : fmt(x.profit)}</span><span></span><span></span></div>`).join('') || '<div class="empty-s">Sotuv yo\'q</div>'}</section>
-          <section class="panel"><h2>Kunlar</h2><div class="ps-bars">${r.days.map((d) => `<div><span>${d.day.slice(5)}</span><i style="width:${Math.round(d.sum / max * 100)}%"></i><b>${fmt(d.sum)}</b></div>`).join('') || '<div class="empty-s">—</div>'}</div>
+          <section class="panel"><h2>Kunlar</h2><div class="ps-in th ps-days"><span>Kun</span><span class="r">Naqd</span><span class="r">Karta</span><span class="r">QR</span><span class="r">Nasiya</span><span class="r">Jami</span></div>${r.days.slice().reverse().map((d) => `<div class="ps-in ps-days"><span>${d.day.slice(8)}.${d.day.slice(5, 7)}</span><span class="r">${fmt(d.cash)}</span><span class="r">${fmt(d.card)}</span><span class="r">${fmt(d.qr)}</span><span class="r">${fmt(d.debt)}</span><span class="r"><b>${fmt(d.sum)}</b></span></div>`).join('') || '<div class="empty-s">—</div>'}
             <h2 style="margin-top:18px">Kassirlar</h2>${r.staff.map((s) => `<div class="frow"><span class="t"><b>${esc(s.name)}</b><small>${s.n} ta chek</small></span><span class="a">${fmt(s.sum)}</span></div>`).join('')}
             <h2 style="margin-top:18px">Kam qolgan tovarlar</h2>${r.low.map((x) => `<div class="frow"><span class="t"><b>${esc(x.name)}</b></span><span class="a ${x.stock <= 0 ? 'neg' : ''}">${qf(x.stock)} ${x.unit}</span></div>`).join('') || '<div class="empty-s">Yo\'q</div>'}</section></div>`;
     } catch (e) { $('#rep').innerHTML = `<div class="err">${esc(e.message)}</div>`; }

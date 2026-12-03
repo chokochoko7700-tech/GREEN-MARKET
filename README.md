@@ -20,9 +20,9 @@ Do'konning o'z keshbek kartasi: Telegram bot + mijoz mini ilovasi + kassa paneli
 ## Kassa (POS) — sotuv va ombor
 `/kassa` endi to'liq kassa dasturi (YesPOS / Billz kabi). Kompyuter bir marta admin bot orqali tasdiqlanadi, keyin har bir xodim **o'z PIN kodi** bilan kiradi.
 - **Sotuv**: USB skaner, «Ko'p sotiladi» / «Shtrixsiz» (non, tuxum) / «Kg tovar» tugmalari, nom bo'yicha qidiruv. Kg tovar: og'irlik `0.250` yoki `250` (gramm) yoziladi, summa o'zi chiqadi.
-  To'lov: **Naqd (F9)**, **Karta (F10)**, **Qarzga**. «Chek chiqarilsin» belgisi — chek printerdan chiqadi yoki chiqmaydi.
-  Keshbek kartasi skanerlansa — shu chekka keshbek avtomatik yoziladi.
-- **Cheklar**: kun/hafta, qayta chop etish, bekor qilish (tovar omborga qaytadi, keshbek qaytarib olinadi).
+  To'lov: **Naqd (F9)**, **Plastik karta (F10)**, **QR Paynet (F11)**, **Nasiya**, **Bo'lib to'lash (F8)** — masalan bir qismi QR, qolgani naqd (qaytim hisoblanadi). «Chek chiqarilsin» belgisi — chek printerdan chiqadi yoki chiqmaydi.
+- **Cheklar**: kun/hafta, qayta chop etish, bekor qilish (tovar omborga qaytadi).
+- **Hisobot**da har kun uchun Naqd / Plastik / QR / Nasiya alohida — kassadagi pul, terminal va Paynet bilan solishtirish uchun.
 - **Mahsulotlar**: skanerlab qo'shish (nom internetdan topiladi), kelish narxi, ustama tugmalari, qoldiq.
 - **Qabul**, **Inventarizatsiya** (kamomad summasi), **Qarzlar**, **Hisobot** (savdo, foyda, kassirlar, kam qolgan tovarlar), **Xodimlar** (PIN va ruxsatlar).
 - Internet uzilsa ham sotuv davom etadi: cheklar kompyuterda saqlanib, keyin o'zi yuboriladi.
