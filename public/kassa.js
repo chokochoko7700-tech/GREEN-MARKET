@@ -638,9 +638,23 @@ addEventListener('online', flushQ);
 
 /* ---------- Chek chop etish ---------- */
 // Telegram ichidagi brauzer va ba'zi telefon brauzerlari chop etishni qo'llamaydi — kassirga aniq aytamiz
-function doPrint() {
-  if (window.TelegramWebviewProxy || window.Telegram || /Telegram/i.test(navigator.userAgent)) return toast("Chek chiqmaydi: kassa Telegram ichida ochilgan. Kompyuterda Chrome'da oching", 'err');
+const IN_TG = () => !!(window.TelegramWebviewProxy || window.Telegram || /Telegram/i.test(navigator.userAgent));
+const IS_PHONE = () => matchMedia('(max-width: 760px)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+function realPrint() {
+  if (IN_TG()) return toast("Chop etish Telegram ichida ishlamaydi — kompyuterda Chrome'da oching", 'err');
   try { window.print(); } catch { toast("Bu brauzer chop etishni qo'llamaydi — Chrome'da oching", 'err'); }
+}
+// Telefonda yoki Telegramda: avval ekranda namunani ko'rsatamiz
+function doPrint() {
+  if (!IN_TG() && !IS_PHONE()) return realPrint();
+  const src = $('#rcpt'); $('#rprev')?.remove();
+  const ov = document.createElement('div'); ov.id = 'rprev';
+  ov.innerHTML = `<div class="rp-box"><div class="rp-h"><b>Namuna</b><button class="btn ghost" data-x>Yopish</button></div>
+    <div class="rp-paper"><div id="rcpt-v" style="${src.style.cssText};display:block">${src.innerHTML}</div></div>
+    <button class="btn primary rp-go" data-p>Chop etish</button>
+    <small class="rp-n">${IN_TG() ? "Telegram ichida chop etib bo'lmaydi. Printer bilan kompyuterda Chrome'da ishlating." : "Telefondan chop etish printerga ulanmagan bo'lsa PDF bo'lib saqlanadi. Asl chek kompyuterdagi printerdan chiqadi."}</small></div>`;
+  document.body.appendChild(ov);
+  ov.onclick = (e) => { if (e.target === ov || e.target.closest('[data-x]')) ov.remove(); else if (e.target.closest('[data-p]')) { ov.remove(); setTimeout(realPrint, 50); } };
 }
 function printReceipt(r) {
   const st = PSET(); let el = $('#rcpt');
