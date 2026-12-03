@@ -173,6 +173,7 @@ function shell() {
 function show(page) {
   S.page = page; S.current = null;
   $$('.side nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === page));
+  $('.side nav button.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   const m = $('#main'); m.classList.remove('enter', 'ps-full'); m.onclick = null; void m.offsetWidth; m.classList.add('enter');
   ({ pos: posPage, receipts: receiptsPage, kassa, customers, products, labels: labelsPage, receive: receivePage, inventory: inventoryPage, debts: debtsPage, report: reportPage, tx: txPage, staff: staffPage, settings }[page])(m);
 }
