@@ -424,7 +424,7 @@ function products(m) {
     $('#pCount').textContent = `${PS.prods.length} ta mahsulot · ${PS.prods.filter((p) => Number(p.stock) <= 3).length} tasi kam qolgan`;
     const sc = can('see_cost');
     $('#ptable').innerHTML = list.length ? `<div class="tr th"><span>Mahsulot</span><span>Shtrix-kod</span>${sc ? '<span class="r">Kelish</span>' : '<span></span>'}<span class="r">Sotish</span>${sc ? '<span class="r">Marja</span>' : '<span></span>'}<span class="r">Qoldiq</span></div>` +
-      list.slice(0, 500).map((p) => { const d = p.price - (p.cost || 0); return `<button class="tr ${p.active === false ? 'off' : ''}" data-prod="${p.id}"><span><b>${esc(p.name_uz)}</b></span><span class="mono">${esc(p.barcode || '—')}</span>${sc ? `<span class="r">${p.cost ? fmt(p.cost) : '—'}</span>` : '<span></span>'}<span class="r"><b>${fmt(p.price)}</b>${p.unit === 'kg' ? ' /kg' : ''}</span>${sc ? `<span class="r ${p.cost ? (d > 0 ? 'pos' : 'neg') : ''}">${p.cost ? (d > 0 ? '+' : '') + fmt(d) : '—'}</span>` : '<span></span>'}<span class="r">${Number(p.stock) <= 3 ? `<i class="badge spend">${qf(p.stock)} ${p.unit}</i>` : qf(p.stock) + ' ' + p.unit}</span></button>`; }).join('')
+      list.slice(0, 500).map((p) => { const d = p.price - (p.cost || 0); return `<button class="tr ${p.active === false ? 'off' : ''}" data-prod="${p.id}"><span><b>${esc(p.name_uz)}</b></span><span class="mono">${esc(p.barcode || '—')}</span>${sc ? `<span class="r">${p.cost ? fmt(p.cost) : '—'}</span>` : '<span></span>'}<span class="r"><b>${fmt(p.price)}</b>${p.unit === 'kg' ? ' /kg' : ''}</span>${sc ? `<span class="r ${p.cost ? (d > 0 ? 'pos' : 'neg') : ''}">${p.cost ? (d > 0 ? '+' : '') + Math.round(d / p.cost * 100) + '%' : '—'}</span>` : '<span></span>'}<span class="r">${Number(p.stock) <= 3 ? `<i class="badge spend">${qf(p.stock)} ${p.unit}</i>` : qf(p.stock) + ' ' + p.unit}</span></button>`; }).join('')
       : `<div class="empty-s">${PS.prods.length ? 'Topilmadi' : "Hali mahsulot yo'q. «Yangi mahsulot» ni bosing yoki tovarni skanerlang"}</div>`;
   };
   let t; $('#pq').oninput = () => { clearTimeout(t); t = setTimeout(draw, 120); };
@@ -464,7 +464,8 @@ async function productForm(p) {
     el.className = 'ps-marg';
     if (!c || !pr) { el.innerHTML = '<small>Marja</small><b>—</b><em></em>'; return; }
     const d = pr - c; el.classList.add(d > 0 ? 'good' : d < 0 ? 'bad' : 'zero');
-    el.innerHTML = `<small>Marja</small><b>${d > 0 ? '+' : d < 0 ? '−' : ''}${fmt(Math.abs(d))}</b><em>so'm</em>`;
+    const pct = Math.round(d / c * 1000) / 10;   // kelish narxiga nisbatan: 13 000 → 18 000 = 38.5%
+    el.innerHTML = `<small>Marja</small><b>${pct > 0 ? '+' : ''}${String(pct).replace('.', ',')}%</b>`;
   };
   moneyInput($('#ppr'), mg); if ($('#pcost')) moneyInput($('#pcost'), mg); mg();
   if (isNew && v.barcode && !v.name_uz) fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(v.barcode)}.json?fields=product_name,brands`).then((x) => x.json()).then((j) => { const n = j && j.status === 1 && j.product && (j.product.product_name || '').trim(); if (n && !$('#pnu').value) { $('#pnu').value = [j.product.brands ? j.product.brands.split(',')[0].trim() : '', n].filter(Boolean).join(' '); toast('Nomi topildi: ' + esc($('#pnu').value), 'ok'); } }).catch(() => {});
