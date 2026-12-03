@@ -2,6 +2,7 @@
 const crypto = require('crypto');
 const db = require('./db');
 const cards = require('./cards');
+const tgs = require('./tg');
 
 const err = (code, message) => Object.assign(new Error(message), { code });
 const KEY = crypto.createHash('sha256').update('gm-staff:' + (process.env.SUPABASE_SERVICE_KEY || 'dev')).digest();
@@ -283,6 +284,19 @@ async function handle(req, res, url, sess, h) {
       low: stock.filter((x) => Number(x.stock) <= 3).sort((a, b) => a.stock - b.stock).slice(0, 40).map((x) => ({ id: x.id, name: x.name_uz, stock: Number(x.stock), unit: x.unit })),
       no_cost: seeCost ? stock.filter((x) => !x.cost).length : null,
     });
+  }
+  // Hisobot PDF'ini kassani tasdiqlagan adminga Telegram orqali yuborish
+  if (p === '/api/kassa/pos/report-pdf' && m === 'POST') {
+    need(st, 'reports');
+    limit(req, 'pdf', 10);
+    const b = await readBody(req, 4 * 1024 * 1024);
+    const buf = Buffer.from(String(b.data || ''), 'base64');
+    if (buf.length < 100 || buf.subarray(0, 4).toString() !== '%PDF') throw err(400, "PDF noto'g'ri");
+    const name = String(b.name || 'hisobot.pdf').replace(/[^\w.-]/g, '_').slice(0, 80);
+    if (!sess.admin_id) throw err(400, 'Admin topilmadi');
+    try { await tgs.admin.sendDocument(sess.admin_id, buf, name, `📊 Hisobot · ${st.name}`); }
+    catch (e) { throw err(502, 'Telegramga yuborilmadi: ' + e.message); }
+    return json(res, 200, { ok: true });
   }
   throw err(404, 'Topilmadi');
 }

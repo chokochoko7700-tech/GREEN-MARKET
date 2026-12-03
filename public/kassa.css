@@ -381,3 +381,23 @@ select { height: 44px; padding: 0 12px; border-radius: 14px; border: 1px solid v
 .kpis.ps-k4 { grid-template-columns: repeat(4, 1fr); }
 .ps-in.ps-days { grid-template-columns: .7fr 1fr 1fr 1fr 1fr 1.1fr; font-size: 14px; }
 .ps-split { margin-bottom: 10px; } .ps-split .money { min-width: 0; margin-bottom: 0; } .ps-split .money input { min-width: 0; width: 100%; } .ps-split .btn { flex: none; padding: 0 12px; }
+
+.ps-lh { font-weight: 800; font-size: 15px; padding: 4px 2px; }
+.ps-price { display: grid; grid-template-columns: minmax(0,1fr) 104px minmax(0,1fr); gap: 8px; align-items: end; }
+.ps-price .money { min-width: 0; padding: 0 10px; } .ps-price .money input { min-width: 0; width: 100%; } .ps-price > div { min-width: 0; }
+.ps-price.one { grid-template-columns: 1fr; }
+.ps-marg { height: 54px; margin-bottom: 14px; border-radius: 14px; background: var(--surface-2); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.ps-marg small { font-size: 11px; color: var(--muted); font-weight: 700; } .ps-marg b { font-size: 17px; line-height: 1.1; } .ps-marg em { font-size: 10.5px; }
+.ps-marg.good { background: var(--accent-2); color: var(--accent); } .ps-marg.good em { color: var(--accent); }
+.ps-marg.bad { background: var(--neg-2); color: var(--neg); } .ps-marg.bad em { color: var(--neg); }
+.table.ps-pt .tr { grid-template-columns: 2.2fr 1.3fr .9fr .9fr .9fr .9fr; }
+.ps-logo { height: 110px; border: 1px dashed var(--line); border-radius: 14px; display: grid; place-items: center; margin-bottom: 12px; color: var(--muted); }
+.ps-logo img { max-height: 96px; max-width: 90%; }
+label.btn input[type=file] { display: none; }
+.lb-prev { border: 1px dashed #bbb; background: #fff; padding: 6px 8px; overflow: hidden; margin-top: 8px; }
+.lb { font-family: Arial, sans-serif; color: #000; display: flex; flex-direction: column; height: 100%; justify-content: space-between; gap: 2px; }
+.lb-n { font-weight: 800; font-size: 13px; line-height: 1.15; } .lb-big { font-size: 26px; font-weight: 900; } .lb-big small { font-size: 11px; }
+.lb-r { display: flex; justify-content: space-between; font-size: 11px; align-items: baseline; } .lb-r b { font-size: 17px; } .lb-d { font-size: 8px; text-align: center; }
+@media print { #rcpt .lbp { page-break-after: always; overflow: hidden; } #rcpt .lbp:last-child { page-break-after: auto; } }
+
+.lb-c { font: 10px/1 monospace; text-align: center; letter-spacing: 1px; }

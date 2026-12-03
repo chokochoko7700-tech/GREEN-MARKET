@@ -37,7 +37,20 @@ function createBot(token) {
     try { return JSON.parse(params.get('user')); } catch { return null; }
   }
 
-  return { call, verifyInitData, token };
+  // Fayl yuborish (PDF hisobot va h.k.)
+  async function sendDocument(chat_id, buffer, filename, caption = '') {
+    if (!token) throw new Error('Bot sozlanmagan');
+    const fd = new FormData();
+    fd.append('chat_id', String(chat_id));
+    if (caption) { fd.append('caption', caption); fd.append('parse_mode', 'HTML'); }
+    fd.append('document', new Blob([buffer], { type: 'application/pdf' }), filename);
+    const res = await fetch(`${API}/sendDocument`, { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok) throw new Error(data.description || 'Telegram xatosi');
+    return data.result;
+  }
+
+  return { call, verifyInitData, sendDocument, token };
 }
 
 const shop = createBot(process.env.BOT_TOKEN || '');
